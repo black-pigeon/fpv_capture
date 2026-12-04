@@ -72,7 +72,7 @@ if(NOT CMAKE_CROSSCOMPILING)
 endif()
 
 find_package(Threads REQUIRED)
-add_library(fpv-scan STATIC scan/fpv_scan.c scan/fpv_backend.c scan/fpv_service.c net/fpv_feed.c net/fpv_stream.c spectrum/fpv_spectrum.c spectrum/fpv_spectrum_device.c)
+add_library(fpv-scan STATIC scan/fpv_scan.c scan/fpv_backend.c scan/fpv_image.c scan/fpv_service.c net/fpv_feed.c net/fpv_stream.c spectrum/fpv_spectrum.c spectrum/fpv_spectrum_device.c)
 target_include_directories(fpv-scan PUBLIC scan net spectrum)
 target_compile_definitions(fpv-scan PRIVATE _GNU_SOURCE)
 target_link_libraries(fpv-scan PUBLIC fpv-frame e200-no-os Threads::Threads)
@@ -156,4 +156,21 @@ if(NOT CMAKE_CROSSCOMPILING)
         add_test(NAME spectrum-ui-markers COMMAND ${NODE_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_spectrum_ui.js)
     endif()
+endif()
+
+if(NOT CMAKE_CROSSCOMPILING)
+    foreach(case color color_feed_bound color_backend color_service)
+        add_executable(test-fpv-${case} tests/test_${case}.c)
+        target_link_libraries(test-fpv-${case} PRIVATE fpv-scan)
+        target_compile_options(test-fpv-${case} PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+        target_compile_definitions(test-fpv-${case} PRIVATE _GNU_SOURCE)
+        add_test(NAME software-${case} COMMAND test-fpv-${case})
+    endforeach()
+    add_test(NAME software-color-driver COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_color_driver.py)
+endif()
+
+if(NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME receiver-sdk COMMAND ${Python3_EXECUTABLE} -m unittest discover
+        -s ${CMAKE_CURRENT_SOURCE_DIR}/../tests -p "test_fpv_receiver*.py" -v)
 endif()

@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-面向 **AntSDR E200 和 AntSDR E310** 的模拟 FPV 接收固件，通过板载网页自动识别 PAL/NTSC 并获取灰度图像。
+面向 **AntSDR E200 和 AntSDR E310** 的模拟 FPV 接收固件，通过板载网页自动识别 PAL/NTSC 并获取彩色图像。
 
 - **扫频识别**：扫描指定频段，显示检测频点、制式和图像。
 - **定频接收**：锁定频点，持续获取图像，也可通过网口发送给上位机。
@@ -15,7 +15,7 @@
 
    ```sh
    mkdir bootfiles
-   tar -xzf e200-fpv-spectrum-ui-20261120-bootfiles.tar.gz -C bootfiles
+   tar -xzf e200-fpv-color-sync-20261204-bootfiles.tar.gz -C bootfiles
    cd bootfiles
    sha256sum -c SHA256SUMS
    ```
@@ -32,11 +32,13 @@
 
 PAL/NTSC 自动识别。搜索组合 AD9361 射频调谐与四路 DDC 基带调谐，搜索步进默认 6 MHz。
 
+彩色采集内部使用 UYVY422，网页显示 24 位 BMP，同时兼容灰度图像。彩色画质仍在优化，请结合实际 PAL/NTSC 信号源测试。
+
 网页 **SPECTRUM** 显示原始 IQ 的 2048 点 FFT（61.44 MSPS，30 kHz 频点间隔）。扫频时拼接各窗口的中心 54 MHz，定频时持续刷新；灰色曲线表示旧数据，纵轴为 dBFS。青色线标出频段边界，带 `//` 的阴影区域表示未扫描的间隔，并压缩显示，为扫描频段留出更多空间。
 
 ## 上位机接收
 
-`GET /api/v1/stream` 输出 BMP 灰度图像及频点、制式等信息。Python 接收程序按频点保存图像和 JSON：
+`GET /api/v1/stream` 输出彩色（24 位）或灰度（8 位）BMP 图像及频点、制式等信息。Python 接收程序按频点保存图像和 JSON：
 
 ```sh
 python3 tools/fpv_receiver/receive.py --url http://192.168.1.10 --output fpv-recordings

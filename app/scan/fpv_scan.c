@@ -171,3 +171,18 @@ unsigned char *fpv_scan_bmp(const unsigned char *gray,unsigned w,unsigned h,size
     for(unsigned y=0;y<h;y++)memcpy(p+1078+(size_t)y*stride,gray+(size_t)y*w,w);
     return p;
 }
+
+unsigned char *fpv_scan_bmp_rgb24(const unsigned char *rgb,unsigned w,unsigned h,size_t *size)
+{
+    if(!rgb||!size||!w||w>720||!h||h>576)return NULL;
+    unsigned stride=(w*3+3)&~3U;size_t bytes=54+(size_t)stride*h;
+    unsigned char *p=calloc(1,bytes);if(!p)return NULL;
+    p[0]='B';p[1]='M';put32(p+2,(uint32_t)bytes);put32(p+10,54);put32(p+14,40);
+    put32(p+18,w);put32(p+22,(uint32_t)-(int32_t)h);p[26]=1;p[28]=24;put32(p+34,stride*h);
+    for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++) {
+        const unsigned char *src=rgb+((size_t)y*w+x)*3;
+        unsigned char *dst=p+54+(size_t)y*stride+x*3;
+        dst[0]=src[2];dst[1]=src[1];dst[2]=src[0];
+    }
+    *size=bytes;return p;
+}

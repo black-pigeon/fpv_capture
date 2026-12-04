@@ -8,4 +8,16 @@ struct fpv_frame_info {
 /* Rejects damaged/error packets; optionally restores even/odd fields to rows. */
 int fpv_frame_parse(const void *packet, size_t size, struct fpv_frame_info *info,
                     uint8_t *gray, size_t capacity);
+/* Explicit RGB API: accepts v2 GRAY8 and v3 UYVY422, restoring row order.
+ * RGB output is full range; UYVY input is studio-range BT.601. NULL output
+ * validates only. The legacy gray parser rejects color with EOPNOTSUPP. */
+int fpv_frame_parse_rgb24(const void *packet, size_t size, struct fpv_frame_info *info,
+                         uint8_t *rgb, size_t capacity);
+enum fpv_image_format { FPV_IMAGE_GRAY8, FPV_IMAGE_RGB24 };
+struct fpv_image {
+    struct fpv_frame_info info;
+    enum fpv_image_format format;
+    uint8_t *data;
+    size_t size;
+};
 #endif

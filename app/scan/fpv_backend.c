@@ -14,7 +14,7 @@ void fpv_backend_close(struct fpv_backend *b)
 {
     if(b->fd>=0)close(b->fd);
     fpv_radio_close(&b->radio);
-    b->fd=-1;b->phy=NULL;b->radio_valid=0;b->rf_pending=0;b->frame_config_valid=0;
+    b->fd=-1;b->phy=NULL;b->radio_valid=0;b->rf_pending=0;b->frame_config_valid=0;b->color_support=0;b->pixel_format=FPV_CAPTURE_PIXEL_FORMAT_GRAY8;
 }
 int fpv_backend_open(struct fpv_backend *b,const struct fpv_scan_config *cfg,uint64_t lo)
 {
@@ -61,7 +61,9 @@ int fpv_backend_tune(struct fpv_backend *b,const struct fpv_scan_hop *h,unsigned
     b->config=(struct fpv_capture_config_v2){.config={.channel=0,.enable_mask=h->enable_mask,.timeout_ms=350},.auto_mask=h->enable_mask};
     for(unsigned i=0;i<4;i++)b->config.config.cfo[i]=h->cfo[i];
     int ret=ioctl(b->fd,FPV_CAPTURE_CONFIG_V2,&b->config);
-    b->frame_config_valid=ret==0;return ret;
+    b->frame_config_valid=ret==0;
+    if(!ret)b->pixel_format=FPV_CAPTURE_PIXEL_FORMAT_GRAY8;
+    return ret;
 }
 int fpv_backend_commit(struct fpv_backend *b)
 {
@@ -106,6 +108,8 @@ int fpv_backend_status(struct fpv_backend *b,struct fpv_capture_scan_status *s)
 }
 int fpv_backend_frame(struct fpv_backend *b,unsigned ch,unsigned *std,unsigned char **gray,unsigned *height)
 {
+    *gray=NULL;
+    if(ch>3){errno=EINVAL;return -1;}
     *gray=malloc(720*576);if(!*gray)return -1;
     if(b->simulate) {
         *std=llabs((int64_t)b->hop.actual_hz[ch]-5860000000LL)<=1000000;
@@ -115,15 +119,16 @@ int fpv_backend_frame(struct fpv_backend *b,unsigned ch,unsigned *std,unsigned c
     }
     /* CONFIG applies FPGA settings. Reuse it while staying on the same
      * channel, and re-apply only after a selection change or failed capture. */
-    if(!b->frame_config_valid || b->config.config.channel!=ch) {
-        b->config.config.channel=ch;
-        if(ioctl(b->fd,FPV_CAPTURE_CONFIG_V2,&b->config)<0)goto fail;
-        b->frame_config_valid=1;
+    if(!b->frame_config_valid || b->config.config.channel!=ch ||
+       b->pixel_format!=FPV_CAPTURE_PIXEL_FORMAT_GRAY8) {
+        struct fpv_capture_config_v2 cfg=b->config;cfg.config.channel=ch;
+        if(ioctl(b->fd,FPV_CAPTURE_CONFIG_V2,&cfg)<0)goto fail;
+        b->config=cfg;b->pixel_format=FPV_CAPTURE_PIXEL_FORMAT_GRAY8;b->frame_config_valid=1;
     }
     unsigned char *packet=malloc(FPV_CAPTURE_MAX_BYTES);if(!packet)goto fail;
     ssize_t n=read(b->fd,packet,FPV_CAPTURE_MAX_BYTES);
     struct fpv_frame_info info;
-    int ok=n>0?fpv_frame_parse(packet,(size_t)n,&info,*gray,720*576):-1;
+    int ok=n>0 && (size_t)n<=FPV_CAPTURE_MAX_BYTES?fpv_frame_parse(packet,(size_t)n,&info,*gray,720*576):-1;
     free(packet);
     if(ok<0){if(n>=0)errno=EBADMSG;goto fail;}
     if(info.channel!=ch){errno=EBADMSG;goto fail;}

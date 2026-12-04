@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Analog FPV receiver firmware for **AntSDR E200 and AntSDR E310**, with automatic PAL/NTSC detection and grayscale video through an onboard web interface.
+Analog FPV receiver firmware for **AntSDR E200 and AntSDR E310**, with automatic PAL/NTSC detection and color video through an onboard web interface.
 
 - **Frequency scanning**: scan selected bands and view detected frequencies, video standards and images.
 - **Fixed-frequency reception**: lock to a frequency for continuous image capture, with an Ethernet stream for host applications.
@@ -15,7 +15,7 @@ Prebuilt boot packages will be published in [GitHub Releases](https://github.com
 
    ```sh
    mkdir bootfiles
-   tar -xzf e200-fpv-spectrum-ui-20261120-bootfiles.tar.gz -C bootfiles
+   tar -xzf e200-fpv-color-sync-20261204-bootfiles.tar.gz -C bootfiles
    cd bootfiles
    sha256sum -c SHA256SUMS
    ```
@@ -32,11 +32,13 @@ Prebuilt boot packages will be published in [GitHub Releases](https://github.com
 
 PAL/NTSC detection is automatic. Scanning combines AD9361 RF tuning with four DDC channels; the default search grid is 6 MHz.
 
+Color capture uses UYVY422 internally and displays 24-bit BMP images, while retaining grayscale compatibility. Color quality is still being refined; test with your PAL/NTSC source.
+
 **SPECTRUM** displays a 2048-point FFT of the raw IQ samples (61.44 MSPS, 30 kHz bin spacing). Scanning stitches the center 54 MHz of each RF window; fixed-frequency reception refreshes the spectrum continuously. Gray traces indicate older data. Cyan lines mark band edges; shaded `//` gaps are not scanned and are compressed to leave more space for scanned bands. The vertical axis is in dBFS.
 
 ## Host reception
 
-`GET /api/v1/stream` provides BMP grayscale images with frequency, video standard and other metadata. The Python receiver saves images and JSON by frequency:
+`GET /api/v1/stream` provides color (24-bit) or grayscale (8-bit) BMP images with frequency, video standard and other metadata. The Python receiver saves images and JSON by frequency:
 
 ```sh
 python3 tools/fpv_receiver/receive.py --url http://192.168.1.10 --output fpv-recordings

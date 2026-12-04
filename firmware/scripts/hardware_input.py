@@ -28,6 +28,9 @@ SPECTRUM = {'register_version': 1, 'bins': 2048,
             'sample_rate_hz': 61440000, 'averages': 16, 'dma_count': 1,
             'control_base': '0x43c40000', 'dma_base': '0x40440000'}
 CAPTURE = {'register_version': 6, 'packet_version': 2, 'channels': 4, 'dma_count': 1}
+CAPTURE_COLOR = {'register_version': 7, 'packet_version': 2, 'channels': 4,
+                 'dma_count': 1, 'color_packet_version': 3,
+                 'pixel_formats': ['GRAY8', 'UYVY422']}
 ETHERNET = {'phy_mode': 'rgmii-id', 'phy_address': 1,
             'converter_address': 8, 'forced_phy_id': False}
 BOARD_ETHERNET = {
@@ -75,7 +78,7 @@ def validate_xsa(data, manifest, board='e200'):
         raise ValueError('unsupported spectrum hardware contract')
     if manifest['format'] != f'{board}-fpv-xsa-v1' or manifest['board'] != board:
         raise ValueError('unsupported hardware manifest format or board')
-    if manifest['capture'] != CAPTURE or manifest['ethernet'] != BOARD_ETHERNET[board]:
+    if manifest['capture'] not in (CAPTURE, CAPTURE_COLOR) or manifest['ethernet'] != BOARD_ETHERNET[board]:
         raise ValueError('hardware capture ABI or Ethernet configuration differs')
     for key, filename_key, filename in (
             ('xsa', 'file', f'{board}_fpv.xsa'), ('bitstream', 'member', bit_member)):

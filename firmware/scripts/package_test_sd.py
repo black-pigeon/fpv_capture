@@ -142,7 +142,7 @@ def verify(sd, xsa=None, hardware_manifest=None, board='e200'):
     assert not any('libiio' in name for name in files)
     assert (sd / 'zImage').read_bytes() == (kernel_source(board) / 'arch/arm/boot/zImage').read_bytes()
     assert struct.unpack_from('<I', (sd / 'BOOT.BIN').read_bytes(), 0x20)[0] == 0xaa995566
-    print(f'PASS: matched public XSA/bitstream and v6 ABI, {len(files)} initramfs entries, ARM apps, web/init assets, Ethernet DT and diagnostics, kernel and boot header')
+    print(f"PASS: matched public XSA/bitstream and v{manifest['capture']['register_version']} ABI, {len(files)} initramfs entries, ARM apps, web/init assets, Ethernet DT and diagnostics, kernel and boot header")
     return manifest
 
 def main():
@@ -176,12 +176,16 @@ def main():
     inputs += sorted(p for p in (ROOT / 'app').rglob('*') if p.is_file())
     record = {'format': f'{board}-fpv-webscan-test-v1', 'board': board,
               'created_utc': datetime.now(timezone.utc).isoformat(),
-              'hardware_register_version': 6, 'video_packet_version': 2,
+              'hardware_register_version': manifest['capture']['register_version'],
+              'video_packet_version': manifest['capture']['packet_version'],
               'board_boot_tested': False, 'rf_detection_tested': False,
               'ethernet': verify_ethernet_dtb(sd / 'devicetree.dtb', board=board),
               'web_url': 'http://192.168.1.10/',
               'boot_files': {n: {'bytes': (sd / n).stat().st_size, 'sha256': digest(sd / n)} for n in core_files(board)},
               'source_sha256': {str(p.relative_to(ROOT)): digest(p) for p in inputs}}
+    if 'color_packet_version' in manifest['capture']:
+        record['color_packet_version'] = manifest['capture']['color_packet_version']
+        record['pixel_formats'] = manifest['capture']['pixel_formats']
     (sd / 'test-build.json').write_text(json.dumps(record, indent=2) + '\n')
     names = list(core_files(board)) + ['fpga-manifest.json', 'test-build.json']
     # Refresh Make's informational manifest after replacing the metadata files;

@@ -8,7 +8,7 @@ import struct
 import time
 import urllib.parse
 
-MAX_IMAGE_BYTES = 1078 + 720 * 576
+MAX_IMAGE_BYTES = 54 + 720 * 576 * 3
 BOUNDARY = b'--fpv-stream-v1'
 SESSION = re.compile(r'[0-9a-f]{32}\Z')
 
@@ -76,13 +76,26 @@ def _validate_frame(meta, data):
     height = {'PAL': 576, 'NTSC': 480}.get(meta.get('standard'))
     if not height or type(meta.get('width')) is not int or meta['width'] != 720 or type(meta.get('height')) is not int or meta['height'] != height:
         raise ProtocolError('Invalid video geometry/standard')
-    if len(data) != 1078 + 720 * height or data[:2] != b'BM':
+    if not 54 <= len(data) <= MAX_IMAGE_BYTES or data[:2] != b'BM':
         raise ProtocolError('Invalid BMP size/signature')
     dib, width, rows, planes, depth, compression = struct.unpack_from('<IiiHHI', data, 14)
-    if (dib, width, abs(rows), planes, depth, compression) != (40, 720, height, 1, 8, 0):
+    if (dib, width, abs(rows), planes, compression) != (40, 720, height, 1, 0) or depth not in (8, 24):
         raise ProtocolError('Unsupported BMP geometry/encoding')
-    if struct.unpack_from('<I', data, 2)[0] != len(data) or struct.unpack_from('<I', data, 10)[0] != 1078:
-        raise ProtocolError('Invalid BMP offsets')
+    offset = 1078 if depth == 8 else 54
+    stride = ((width * depth + 31) // 32) * 4
+    if (len(data) != offset + stride * height or
+            struct.unpack_from('<I', data, 2)[0] != len(data) or
+            struct.unpack_from('<I', data, 10)[0] != offset):
+        raise ProtocolError('Invalid BMP offsets/size')
+    # BI_RGB permits a zero biSizeImage; a declared size must match padded
+    # rows exactly. Both orientations are preserved as BMP bytes for callers.
+    image_size = struct.unpack_from('<I', data, 34)[0]
+    if image_size not in (0, stride * height):
+        raise ProtocolError('Invalid BMP row stride/payload size')
+    if data[6:10] != b'\0' * 4:
+        raise ProtocolError('Invalid BMP reserved fields')
+    if depth == 24 and struct.unpack_from('<II', data, 46) != (0, 0):
+        raise ProtocolError('Unexpected BMP24 palette')
 
 
 def iter_messages(reader):

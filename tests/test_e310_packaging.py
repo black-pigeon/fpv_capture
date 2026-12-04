@@ -1,5 +1,6 @@
 """Board selection in firmware packaging keeps the E200 defaults."""
 from pathlib import Path
+import json
 import struct
 import subprocess
 import tempfile
@@ -11,6 +12,57 @@ from firmware.scripts import package_test_sd as sd
 
 
 class PackagingBoardTest(unittest.TestCase):
+    def test_rootfs_archive_records_actual_hardware_register_version(self):
+        for board in ('e200', 'e310'):
+            for version in (6, 7):
+                with self.subTest(board=board, version=version), tempfile.TemporaryDirectory() as temporary:
+                    directory = Path(temporary)
+                    image = directory / 'rootfs.cpio.gz'
+                    image.write_bytes(b'rootfs fixture')
+                    manifest = {'board': board, 'capture': {'register_version': version},
+                                'bitstream': {'sha256': '1' * 64}}
+                    with patch.object(rootfs, 'ROOT', directory), \
+                            patch.object(rootfs, 'verify', return_value=manifest), \
+                            patch.object(rootfs, 'digest', return_value='0' * 64), \
+                            patch('sys.argv', ['package_rootfs_update.py', '--board', board,
+                                  '--rootfs', str(image), '--name', 'test-color-rootfs']):
+                        rootfs.main()
+                    output = directory / f'firmware/build/{board}/images/test-color-rootfs'
+                    record = json.loads((output / 'release.json').read_text())
+                    self.assertEqual(record['required_fpga_register_version'], version)
+                    self.assertEqual(record['required_fpga_sha256'], '1' * 64)
+                    self.assertIn(f'capture register v{version}', (output / 'README.txt').read_text())
+
+    def test_archive_records_actual_gray_and_color_hardware_contract(self):
+        for board in ('e200', 'e310'):
+            for version in (6, 7):
+                with self.subTest(board=board, version=version), tempfile.TemporaryDirectory() as temporary:
+                    directory = Path(temporary)
+                    boot = directory / f'firmware/build/{board}/sd'
+                    boot.mkdir(parents=True)
+                    for name in sd.core_files(board):
+                        (boot / name).write_bytes(b'boot fixture')
+                    capture = {'register_version': version, 'packet_version': 2}
+                    if version == 7:
+                        capture.update(color_packet_version=3, pixel_formats=['GRAY8', 'UYVY422'])
+                    manifest = {'board': board, 'capture': capture}
+                    with patch.object(sd, 'ROOT', directory), \
+                            patch.object(sd, '__file__', str(directory / 'firmware/scripts/package_test_sd.py')), \
+                            patch.object(sd, 'verify', return_value=manifest), \
+                            patch.object(sd, 'verify_ethernet_dtb', return_value={}), \
+                            patch.object(sd, 'digest', return_value='0' * 64), \
+                            patch('sys.argv', ['package_test_sd.py', '--board', board, '--name', 'test-color']):
+                        sd.main()
+                    record = json.loads((boot / 'test-build.json').read_text())
+                    self.assertEqual(record['hardware_register_version'], version)
+                    self.assertEqual(record['video_packet_version'], 2)
+                    if version == 7:
+                        self.assertEqual(record['color_packet_version'], 3)
+                        self.assertEqual(record['pixel_formats'], ['GRAY8', 'UYVY422'])
+                    else:
+                        self.assertNotIn('color_packet_version', record)
+                        self.assertNotIn('pixel_formats', record)
+
     def test_sd_cli_board_defaults_and_explicit_selection(self):
         for board, options in [('e200', []), ('e310', ['--board', 'e310'])]:
             with self.subTest(board=board), patch('sys.argv', ['package_test_sd.py', '--verify-only', *options]), \

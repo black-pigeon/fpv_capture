@@ -30,4 +30,6 @@ int fpv_scan_plan(const struct fpv_scan_config *cfg, unsigned point, struct fpv_
 int fpv_scan_candidate(const struct fpv_capture_scan_status *s, uint32_t epoch, unsigned ch);
 /* Header + grayscale palette + top-down 8-bit pixels. Caller owns result. */
 unsigned char *fpv_scan_bmp(const unsigned char *gray, unsigned width, unsigned height, size_t *size);
+/* RGB24 input, top-down BMP24 BGR output with 4-byte row padding. */
+unsigned char *fpv_scan_bmp_rgb24(const unsigned char *rgb, unsigned width, unsigned height, size_t *size);
 #endif

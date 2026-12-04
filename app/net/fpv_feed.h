@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #define FPV_FEED_CAPACITY 8
-#define FPV_FEED_MAX_BYTES (1078U + 720U * 576U)
+#define FPV_FEED_MAX_BYTES (54U + 720U * 576U * 3U)
 struct fpv_feed_meta {
     uint64_t frame_id, captured_mono_ms, frequency_hz, target_hz, lo_hz;
     uint32_t channel, standard, width, height, epoch, quality;

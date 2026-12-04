@@ -51,7 +51,7 @@ def verify(rootfs, xsa=None, hardware_manifest=None, board='e200'):
         previous, _ = cpio_files(baseline)
         assert files['etc/network/interfaces'] == previous['etc/network/interfaces']
         assert files['etc/init.d/S95fpv-web'] == previous['etc/init.d/S95fpv-web']
-    print(f'PASS: {len(files)} initramfs entries; ARM programs, English assets, hybrid status, v6 hardware contract, offline init and network baseline verified')
+    print(f'PASS: {len(files)} initramfs entries; ARM programs, English assets, hybrid status, hardware contract, offline init and network baseline verified')
     return manifest
 
 
@@ -82,7 +82,7 @@ def main():
     shutil.copy2(args.rootfs, out / 'rootfs.cpio.gz')
     (out / 'README.txt').write_text(
         f'{board.upper()} English UI + hybrid scan + fixed frequency + network frame stream, 2026-11-18\n'
-        'Requires the currently working FPGA capture register v6, kernel and Ethernet DT.\n'
+        f'Requires FPGA capture register v{manifest["capture"]["register_version"]}, the matching bitstream, kernel and Ethernet DT.\n'
         '1. Back up rootfs.cpio.gz on the SD FAT32 boot partition.\n'
         '2. Replace ONLY rootfs.cpio.gz with the file in this directory.\n'
         f'3. Keep the working BOOT.BIN, {board}_fpv.bit, zImage, devicetree.dtb and uEnv.txt.\n'
@@ -111,7 +111,8 @@ def main():
         'web/index.html','web/app.js','web/style.css',
         'net/fpv_feed.h','net/fpv_feed.c','net/fpv_stream.h','net/fpv_stream.c')]
     record = {'format':f'{board}-fpv-rootfs-update-v1', 'board':board, 'name':args.name,
-        'created_utc':datetime.now(timezone.utc).isoformat(), 'required_fpga_register_version':6,
+        'created_utc':datetime.now(timezone.utc).isoformat(),
+        'required_fpga_register_version':manifest['capture']['register_version'],
         'required_fpga_sha256':manifest['bitstream']['sha256'],
         'only_boot_file_to_replace':'rootfs.cpio.gz', 'rootfs_sha256':digest(out / 'rootfs.cpio.gz'),
         'source_sha256':{str(p.relative_to(ROOT)):digest(p) for p in paths},

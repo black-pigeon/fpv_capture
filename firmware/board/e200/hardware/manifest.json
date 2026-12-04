@@ -3,19 +3,24 @@
   "board": "e200",
   "xsa": {
     "file": "e200_fpv.xsa",
-    "sha256": "e9b59fc32573c1cb17d081b4207a912fcc60f63ab841a9b09eb66dda801b444d",
-    "bytes": 1671770
+    "sha256": "e34794dfaf3cd5ef2b70b18ef310b2a7dc5cce824a2d1ddab60acc972ae18fa9",
+    "bytes": 1581654
   },
   "bitstream": {
     "member": "e200_fpv.bit",
-    "sha256": "514d1ec46a2760eb4bba74d29f06516473b8657f8321abdb09cbf52dc134ec58",
-    "bytes": 2708334
+    "sha256": "2a5c4ab8641f9fabb6bd76da35032adda890e3324e19865d1a0d97e49f6824fb",
+    "bytes": 2663286
   },
   "capture": {
-    "register_version": 6,
+    "register_version": 7,
     "packet_version": 2,
     "channels": 4,
-    "dma_count": 1
+    "dma_count": 1,
+    "color_packet_version": 3,
+    "pixel_formats": [
+      "GRAY8",
+      "UYVY422"
+    ]
   },
   "ethernet": {
     "phy_mode": "rgmii-id",

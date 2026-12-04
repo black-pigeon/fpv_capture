@@ -3,19 +3,24 @@
   "board": "e310",
   "xsa": {
     "file": "e310_fpv.xsa",
-    "sha256": "d4a286685e67a7e4661fe5ca7808fe2fdacde1c1ff76468d76e6748ba126c6de",
-    "bytes": 1654027
+    "sha256": "cba169de7bbd6a76f20dac79710612673fe0fe27ff394d2f33197edcfdeb1928",
+    "bytes": 1557786
   },
   "bitstream": {
     "member": "e310_fpv.bit",
-    "sha256": "b606a74a043feae76fa46c86ae91323c98ce8bef609ab2b46e710092f828a5f1",
+    "sha256": "4bc2bca28977eb67507018a61e161a11100d7f38d0a656a92e6dd6ec7b657202",
     "bytes": 4045668
   },
   "capture": {
-    "register_version": 6,
+    "register_version": 7,
     "packet_version": 2,
     "channels": 4,
-    "dma_count": 1
+    "dma_count": 1,
+    "color_packet_version": 3,
+    "pixel_formats": [
+      "GRAY8",
+      "UYVY422"
+    ]
   },
   "ethernet": {
     "interface": "ps-gem-mio",

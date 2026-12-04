@@ -42,6 +42,7 @@
 #define REG_SNAP_EPOCH 0x68
 #define REG_QUALITY 0xb0
 #define REG_SNAP_FLAGS 0xd0
+#define REG_PIXEL_FORMAT 0xd4
 #define REG_DETECT  0x80
 #define CMD_BEGIN_TUNE BIT(4)
 #define CMD_COMMIT_TUNE BIT(5)
@@ -65,6 +66,7 @@ struct fpv_capture {
 	dma_addr_t dma_addr;
 	struct fpv_capture_config config;
 	u32 auto_mask;
+	u32 pixel_format;
 	u32 version;
 	bool opened, gone, broken;
 };
@@ -201,7 +203,7 @@ static int fpv_recover(struct fpv_capture *fpv)
 }
 
 static int fpv_apply(struct fpv_capture *fpv,
-		     const struct fpv_capture_config *cfg, u32 auto_mask)
+		     const struct fpv_capture_config *cfg, u32 auto_mask, u32 pixel_format)
 {
 	int i, ret = fpv_wait_idle(fpv);
 
@@ -213,6 +215,8 @@ static int fpv_apply(struct fpv_capture *fpv,
 	writel(auto_mask, fpv->regs + REG_AUTO);
 	for (i = 0; i < 4; i++)
 		writel(cfg->cfo[i], fpv->regs + REG_CFO + 4 * i);
+	if (fpv->version >= 7)
+		writel(pixel_format, fpv->regs + REG_PIXEL_FORMAT);
 	writel(CMD_APPLY, fpv->regs + REG_COMMAND);
 	return fpv_wait_idle(fpv);
 }
@@ -260,11 +264,12 @@ static long fpv_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	struct fpv_capture *fpv = file->private_data;
 	struct fpv_capture_config cfg;
 	struct fpv_capture_config_v2 cfg_v2 = {};
+	struct fpv_capture_config_v3 cfg_v3 = {};
 	struct fpv_capture_detect detect;
 	struct fpv_capture_info info = {};
 	struct fpv_capture_tune tune;
 	struct fpv_capture_scan_status scan = {};
-	u32 flags;
+	u32 flags, pixel_format = FPV_CAPTURE_PIXEL_FORMAT_GRAY8;
 	int i, ret;
 
 	if (mutex_lock_interruptible(&fpv->mutex))
@@ -273,9 +278,16 @@ static long fpv_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	if (fpv->gone)
 		goto out;
 	ret = -ENOTTY;
-	if (cmd == FPV_CAPTURE_CONFIG || cmd == FPV_CAPTURE_CONFIG_V2) {
+	if (cmd == FPV_CAPTURE_CONFIG || cmd == FPV_CAPTURE_CONFIG_V2 ||
+	    cmd == FPV_CAPTURE_CONFIG_V3) {
 		ret = -EFAULT;
-		if (cmd == FPV_CAPTURE_CONFIG_V2) {
+		if (cmd == FPV_CAPTURE_CONFIG_V3) {
+			if (copy_from_user(&cfg_v3, (void __user *)arg, sizeof(cfg_v3)))
+				goto out;
+			cfg_v2 = cfg_v3.config;
+			cfg = cfg_v2.config;
+			pixel_format = cfg_v3.pixel_format;
+		} else if (cmd == FPV_CAPTURE_CONFIG_V2) {
 			if (copy_from_user(&cfg_v2, (void __user *)arg, sizeof(cfg_v2)))
 				goto out;
 			cfg = cfg_v2.config;
@@ -285,7 +297,8 @@ static long fpv_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		/* The original ABI always selects manual standards, even if the
 		 * previous caller configured automatic detection. */
 		ret = -EINVAL;
-		if (cfg.channel > 3 || cfg.standard_mask > 15 ||
+		if (pixel_format > FPV_CAPTURE_PIXEL_FORMAT_UYVY422 ||
+		    cfg.channel > 3 || cfg.standard_mask > 15 ||
 		    cfg.enable_mask > 15 || cfg_v2.auto_mask > 15 ||
 		    !(cfg.enable_mask & BIT(cfg.channel)) ||
 		    cfg.timeout_ms < 100 || cfg.timeout_ms > 5000)
@@ -293,15 +306,20 @@ static long fpv_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		for (i = 0; i < 4; i++)
 			if (cfg.cfo[i] > 0xffff)
 				goto out;
+		if (pixel_format == FPV_CAPTURE_PIXEL_FORMAT_UYVY422 && fpv->version < 7) {
+			ret = -EOPNOTSUPP;
+			goto out;
+		}
 		if (fpv->broken) {
 			ret = fpv_recover(fpv);
 			if (ret)
 				goto out;
 		}
-		ret = fpv_apply(fpv, &cfg, cfg_v2.auto_mask);
+		ret = fpv_apply(fpv, &cfg, cfg_v2.auto_mask, pixel_format);
 		if (!ret) {
 			fpv->config = cfg;
 			fpv->auto_mask = cfg_v2.auto_mask;
+			fpv->pixel_format = pixel_format;
 		} else {
 			fpv->broken = true;
 		}
@@ -357,6 +375,11 @@ static long fpv_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
         ret = copy_to_user((void __user *)arg, &scan, sizeof(scan)) ? -EFAULT : 0;
     } else if (cmd == FPV_CAPTURE_GET_CONFIG) {
 		ret = copy_to_user((void __user *)arg, &fpv->config, sizeof(fpv->config)) ? -EFAULT : 0;
+	} else if (cmd == FPV_CAPTURE_GET_CONFIG_V3) {
+		cfg_v3.config.config = fpv->config;
+		cfg_v3.config.auto_mask = fpv->auto_mask;
+		cfg_v3.pixel_format = fpv->pixel_format;
+		ret = copy_to_user((void __user *)arg, &cfg_v3, sizeof(cfg_v3)) ? -EFAULT : 0;
 	} else if (cmd == FPV_CAPTURE_GET_CONFIG_V2) {
 		cfg_v2.config = fpv->config;
 		cfg_v2.auto_mask = fpv->auto_mask;
@@ -384,14 +407,26 @@ static bool fpv_packet_valid(struct fpv_capture *fpv, size_t len, u32 height,
 			     u32 standard)
 {
 	u8 *p = fpv->buffer;
-	u32 meta = get_unaligned_le32(p + 4);
-	u32 expected = (2U << 24) | (fpv->config.channel << 17) |
-		(standard << 16);
+	u32 meta, expected, payload;
+	bool color = fpv->pixel_format == FPV_CAPTURE_PIXEL_FORMAT_UYVY422;
 
+	/* Validate bounds before any header or trailer access. Shape/format also
+	 * determine the armed transfer length, never untrusted packet words. */
+	if (!p || fpv->config.channel > 3 || standard > 1 ||
+	    height != (standard ? 480U : 576U) ||
+	    fpv->pixel_format > FPV_CAPTURE_PIXEL_FORMAT_UYVY422 ||
+	    (color && fpv->version < 7))
+		return false;
+	payload = 720U * height * (color ? 2U : 1U);
+	if (len != payload + 20U || len > FPV_CAPTURE_MAX_PACKET_BYTES)
+		return false;
+	meta = get_unaligned_le32(p + 4);
+	expected = ((color ? 3U : 2U) << 24) | (color ? BIT(19) : 0) |
+		(fpv->config.channel << 17) | (standard << 16);
 	return get_unaligned_le32(p) == 0x46505647 &&
 		(meta & 0xffff0000) == expected &&
 		get_unaligned_le32(p + 8) == ((720U << 16) | height) &&
-		get_unaligned_le32(p + 12) == 720 * height / 4 &&
+		get_unaligned_le32(p + 12) == payload / 4 &&
 		get_unaligned_le32(p + len - 4) == 0x454e4400;
 }
 
@@ -429,9 +464,10 @@ static ssize_t fpv_read(struct file *file, char __user *buf, size_t count,
 		standard = state & FPV_CAPTURE_DETECT_NTSC;
 	}
 	height = standard ? 480 : 576;
-	len = 720 * height + 20;
+	len = 720U * height *
+		(fpv->pixel_format == FPV_CAPTURE_PIXEL_FORMAT_UYVY422 ? 2U : 1U) + 20U;
 	ret = -EMSGSIZE;
-	if (count < len)
+	if (len > FPV_CAPTURE_MAX_PACKET_BYTES || count < len)
 		goto out;
 	ret = fpv_wait_idle(fpv);
 	if (ret)
@@ -520,7 +556,7 @@ static int fpv_probe(struct platform_device *pdev)
 	}
 	fpv->version = readl(fpv->regs + REG_VERSION);
 	if (readl(fpv->regs + REG_ID) != 0x46505632 ||
-	    (fpv->version != 5 && fpv->version != 6)) {
+	    (fpv->version != 5 && fpv->version != 6 && fpv->version != 7)) {
 		ret = -ENODEV;
 		goto free;
 	}
@@ -530,7 +566,7 @@ static int fpv_probe(struct platform_device *pdev)
 		goto free;
 	}
 	fpv->dma_dev = dmaengine_get_dma_device(fpv->chan);
-	fpv->buffer = dma_alloc_coherent(fpv->dma_dev, FPV_CAPTURE_MAX_BYTES,
+	fpv->buffer = dma_alloc_coherent(fpv->dma_dev, FPV_CAPTURE_MAX_PACKET_BYTES,
 					&fpv->dma_addr, GFP_KERNEL);
 	if (!fpv->buffer) {
 		ret = -ENOMEM;
@@ -557,7 +593,7 @@ static int fpv_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, fpv);
 	return 0;
 free_buffer:
-	dma_free_coherent(fpv->dma_dev, FPV_CAPTURE_MAX_BYTES, fpv->buffer, fpv->dma_addr);
+	dma_free_coherent(fpv->dma_dev, FPV_CAPTURE_MAX_PACKET_BYTES, fpv->buffer, fpv->dma_addr);
 release_dma:
 	dma_release_channel(fpv->chan);
 free:
@@ -575,7 +611,7 @@ static int fpv_remove(struct platform_device *pdev)
 	fpv_recover(fpv);
 	/* Surviving descriptors retain software state only. Releasing while the
 	 * platform device is still alive also removes DMA core sysfs links. */
-	dma_free_coherent(fpv->dma_dev, FPV_CAPTURE_MAX_BYTES, fpv->buffer,
+	dma_free_coherent(fpv->dma_dev, FPV_CAPTURE_MAX_PACKET_BYTES, fpv->buffer,
 			  fpv->dma_addr);
 	dma_release_channel(fpv->chan);
 	mutex_unlock(&fpv->mutex);

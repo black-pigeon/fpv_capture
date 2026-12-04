@@ -45,10 +45,17 @@ static void failure(struct fpv_service *s,const char *where)
 }
 static void clear_locked(struct fpv_service *s)
 { for(unsigned i=0;i<FPV_SCAN_TRACKS;i++){free(s->tracks[i].bmp);memset(&s->tracks[i],0,sizeof(s->tracks[i]));} }
-static void publish(struct fpv_service *s,const struct fpv_scan_hop *h,unsigned ch,unsigned std,unsigned height,
-                    const unsigned char *gray,const struct fpv_capture_scan_status *status)
+static void publish(struct fpv_service *s,const struct fpv_scan_hop *h,unsigned ch,
+                    const struct fpv_image *image,const struct fpv_capture_scan_status *status)
 {
-    size_t size;unsigned char *bmp=fpv_scan_bmp(gray,720,height,&size);if(!bmp)return;
+    unsigned std=image->info.standard,height=image->info.height;
+    size_t size;unsigned char *bmp;
+    if(image->format==FPV_IMAGE_RGB24)
+        bmp=fpv_scan_bmp_rgb24(image->data,image->info.width,height,&size);
+    else if(image->format==FPV_IMAGE_GRAY8)
+        bmp=fpv_scan_bmp(image->data,image->info.width,height,&size);
+    else return;
+    if(!bmp)return;
     pthread_mutex_lock(&s->mutex);
     unsigned slot=0;uint64_t oldest=UINT64_MAX;
     for(unsigned i=0;i<FPV_SCAN_TRACKS;i++) {
@@ -109,17 +116,17 @@ static int capture_one(struct fpv_service *s,const struct fpv_scan_hop *h,unsign
 {
     struct fpv_backend *b=&s->backend;
     if(!fpv_scan_candidate(before,b->epoch,ch))return 0;
-    phase(s,"capturing");unsigned char *gray=NULL;unsigned std,height;
-    if(fpv_backend_frame(b,ch,&std,&gray,&height)<0) {
+    phase(s,"capturing");struct fpv_image image;
+    if(fpv_backend_image(b,ch,&image)<0) {
         pthread_mutex_lock(&s->mutex);s->capture_errors++;pthread_mutex_unlock(&s->mutex);return 0;
     }
     struct fpv_capture_scan_status after;
-    if(fpv_backend_status(b,&after)<0){free(gray);failure(s,"frame freshness");return -1;}
+    if(fpv_backend_status(b,&after)<0){free(image.data);failure(s,"frame freshness");return -1;}
     observe_tracks(s,h,&after);
     if(!stopped(s) && fpv_scan_candidate(&after,b->epoch,ch) &&
         (before->detect.channel[ch].state>>8)==(after.detect.channel[ch].state>>8) &&
-        std==(before->detect.channel[ch].state&1))publish(s,h,ch,std,height,gray,&after);
-    free(gray);return 0;
+        image.info.standard==(before->detect.channel[ch].state&1))publish(s,h,ch,&image,&after);
+    free(image.data);return 0;
 }
 /* Called only between captures, on the same worker that owns the RF device.
  * Newer requests may arrive during SPI access; acknowledge only this target. */

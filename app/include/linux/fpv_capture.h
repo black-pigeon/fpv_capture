@@ -15,6 +15,13 @@ struct fpv_capture_config_v2 {
     struct fpv_capture_config config;
     __u32 auto_mask;     /* bit n: detect PAL/NTSC automatically */
 };
+/* V3 extends V2 without changing either older ioctl or layout. */
+struct fpv_capture_config_v3 {
+    struct fpv_capture_config_v2 config;
+    __u32 pixel_format;
+};
+#define FPV_CAPTURE_PIXEL_FORMAT_GRAY8 0U
+#define FPV_CAPTURE_PIXEL_FORMAT_UYVY422 1U
 /* state is the coherent hardware word: generation[31:8], reserved[7:4],
  * confidence[3:2], detected_valid[1], detected_NTSC[0]. Periods are in
  * DDC valid samples; invalid detections must be displayed as UNKNOWN. */
@@ -66,8 +73,12 @@ struct fpv_capture_scan_status {
 };
 #define FPV_CAPTURE_TUNE _IOWR('F', 7, struct fpv_capture_tune)
 #define FPV_CAPTURE_SCAN_STATUS _IOR('F', 8, struct fpv_capture_scan_status)
+#define FPV_CAPTURE_CONFIG_V3 _IOW('F', 9, struct fpv_capture_config_v3)
+#define FPV_CAPTURE_GET_CONFIG_V3 _IOR('F', 10, struct fpv_capture_config_v3)
 #define FPV_CAPTURE_WIDTH 720U
 #define FPV_CAPTURE_PAL_HEIGHT 576U
 #define FPV_CAPTURE_NTSC_HEIGHT 480U
 #define FPV_CAPTURE_MAX_BYTES (720U * 576U + 20U)
+#define FPV_CAPTURE_MAX_COLOR_BYTES (720U * 576U * 2U + 20U)
+#define FPV_CAPTURE_MAX_PACKET_BYTES FPV_CAPTURE_MAX_COLOR_BYTES
 #endif
