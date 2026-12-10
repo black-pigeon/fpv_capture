@@ -6,11 +6,18 @@
 #include <pthread.h>
 struct fpv_track {
     unsigned id, revision, channel, standard, height, quality;
-    uint64_t frequency_hz, target_hz, lo_hz, captured_ms;
+    uint64_t frequency_hz, target_hz, lo_hz, captured_ms, observed_ms, attempted_ms;
     uint32_t epoch;
     int active;
-    unsigned char *bmp;
-    size_t size;
+    struct fpv_feed_frame *frame;
+};
+/* Session totals; attempt_us includes read_us and convert_us. */
+struct fpv_lock_perf {
+    uint64_t attempt_us, read_us, convert_us, publish_us, spectrum_us;
+    unsigned attempts, timeouts, bad_packets, no_link, other_errors;
+    unsigned stale, publish_errors, feed_errors, spectrum_attempts;
+    unsigned driver_bad[FPV_CAPTURE_PACKET_ERROR_COUNT], user_bad;
+    unsigned footer_bits[8], footer_invalid, footer_unavailable;
 };
 struct fpv_service {
     struct fpv_spectrum_store *spectrum;
@@ -26,6 +33,9 @@ struct fpv_service {
     struct fpv_track tracks[FPV_SCAN_TRACKS];
     unsigned next_id, completed, total, rounds, capture_errors, rf_tunes, ddc_tunes;
     unsigned captured_frames, gain_target_db, gain_updates;
+    struct fpv_lock_perf lock_perf;
+    unsigned scan_snapshots;
+    uint64_t scan_snapshot_ms;
     int gain_pending;
     int running, stopping, quitting, reconfigure, lock_ready, signal_present;
     char phase[32], error[192];

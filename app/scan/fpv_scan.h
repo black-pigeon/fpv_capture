@@ -32,4 +32,6 @@ int fpv_scan_candidate(const struct fpv_capture_scan_status *s, uint32_t epoch, 
 unsigned char *fpv_scan_bmp(const unsigned char *gray, unsigned width, unsigned height, size_t *size);
 /* RGB24 input, top-down BMP24 BGR output with 4-byte row padding. */
 unsigned char *fpv_scan_bmp_rgb24(const unsigned char *rgb, unsigned width, unsigned height, size_t *size);
+/* Field-order UYVY422 to top-down BMP24 without an intermediate RGB image. */
+unsigned char *fpv_scan_bmp_uyvy422(const unsigned char *uyvy, unsigned width, unsigned height, size_t *size);
 #endif

@@ -8,6 +8,10 @@ struct fpv_backend {
     int fd, simulate;
     /* 0 unknown, 1 supported, -1 gray fallback for this open device. */
     int color_support;
+    int stream_support, stream_active;
+    int wide_hold_supported;
+    int prefer_wide;
+    int scan_gray;
     unsigned pixel_format;
     struct ad9361_rf_phy *phy;
     struct fpv_radio radio;
@@ -27,8 +31,12 @@ int fpv_backend_set_gain(struct fpv_backend *b,unsigned gain);
 int fpv_backend_status(struct fpv_backend *b,struct fpv_capture_scan_status *status);
 /* Returns allocated reordered grayscale pixels only after parser validation. */
 int fpv_backend_frame(struct fpv_backend *b,unsigned ch,unsigned *standard,unsigned char **gray,unsigned *height);
-/* Typed display API: prefers color on v7, with explicit GRAY8 fallback.
+/* Typed display API: GRAY8 for scan; color on supported devices for lock.
  * Caller frees image->data. No output buffer is returned on failure. */
 int fpv_backend_image(struct fpv_backend *b,unsigned ch,struct fpv_image *image);
+/* Retains the validated color packet. Field-order UYVY begins at
+ * image->data + image->payload_offset; caller owns image->data. */
+int fpv_backend_raw_image(struct fpv_backend *b,unsigned ch,struct fpv_image *image);
+int fpv_backend_stop_stream(struct fpv_backend *b);
 void fpv_backend_close(struct fpv_backend *b);
 #endif

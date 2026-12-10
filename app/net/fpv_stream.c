@@ -1,4 +1,5 @@
 #include "fpv_stream.h"
+#include "fpv_scan.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -33,19 +34,30 @@ static int json_part(int fd,const char *json)
 {
     return part(fd,"application/json",NULL,json,strlen(json));
 }
-static int frame_part(int fd,struct fpv_feed *feed,const struct fpv_feed_frame *frame,uint64_t dropped)
+static int frame_part(int fd,struct fpv_feed *feed,const struct fpv_feed_frame *frame,uint64_t dropped,int raw)
 {
     const struct fpv_feed_meta *m=&frame->meta;char meta[1024];
+    unsigned char *converted=NULL;const void *body=frame->data;size_t body_size=frame->size;
+    const char *content_type="image/bmp";
+    const char *pixel_format="BMP";
+    if(raw && m->format==FPV_FEED_FORMAT_UYVY422) {
+        content_type="application/x-fpv-uyvy422";pixel_format="UYVY422";
+    }
+    else if(m->format==FPV_FEED_FORMAT_UYVY422) {
+        converted=fpv_scan_bmp_uyvy422(frame->data,m->width,m->height,&body_size);
+        if(!converted)return -1;
+        body=converted;
+    }
     int n=snprintf(meta,sizeof(meta),
         "{\"api_version\":1,\"type\":\"frame\",\"session_id\":\"%s\",\"frame_id\":%"PRIu64
         ",\"target_hz\":%"PRIu64",\"frequency_hz\":%"PRIu64",\"lo_hz\":%"PRIu64
         ",\"channel\":%u,\"standard\":\"%s\",\"width\":%u,\"height\":%u,\"captured_mono_ms\":%"PRIu64
-        ",\"epoch\":%u,\"sync_quality\":%u,\"simulate\":%s,\"dropped_before\":%"PRIu64"}",
+        ",\"epoch\":%u,\"sync_quality\":%u,\"simulate\":%s,\"pixel_format\":\"%s\",\"sequence\":%u,\"dropped_before\":%"PRIu64"}",
         feed->session_id,m->frame_id,m->target_hz,m->frequency_hz,m->lo_hz,m->channel,
         m->standard?"NTSC":"PAL",m->width,m->height,m->captured_mono_ms,m->epoch,m->quality,
-        m->simulate?"true":"false",dropped);
-    if(n<0 || (size_t)n>=sizeof(meta))return -1;
-    return part(fd,"image/bmp",meta,frame->data,frame->size);
+        m->simulate?"true":"false",pixel_format,m->sequence,dropped);
+    if(n<0 || (size_t)n>=sizeof(meta)){free(converted);return -1;}
+    int result=part(fd,content_type,meta,body,body_size);free(converted);return result;
 }
 static void serve(struct fpv_stream_client *client)
 {
@@ -70,7 +82,7 @@ static void serve(struct fpv_stream_client *client)
         int result=fpv_feed_next(feed,&cursor,client->target_hz,1000,&frame,&dropped);
         if(result<0)return;
         if(result>0) {
-            int sent=frame_part(fd,feed,frame,dropped);
+            int sent=frame_part(fd,feed,frame,dropped,client->raw_uyvy);
             fpv_feed_release(feed,frame);if(sent<0)return;dropped=0;
         } else {
             snprintf(json,sizeof(json),"{\"api_version\":1,\"type\":\"heartbeat\",\"session_id\":\"%s\",\"cursor\":%"PRIu64
@@ -142,6 +154,7 @@ int fpv_stream_open(struct fpv_stream_server *s,int fd,const char *query)
             if(!v)goto invalid;
             *v++=0;
             if(!strcmp(p,"target_hz")){bit=1;if(integer(v,&target)<0 || !target)goto invalid;}
+            else if(!strcmp(p,"format")){bit=8;if(strcmp(v,"uyvy422"))goto invalid;}
             else if(!strcmp(p,"after")){bit=2;if(integer(v,&after)<0)goto invalid;}
             else if(!strcmp(p,"session_id")){bit=4;if(strlen(v)!=32 || strspn(v,"0123456789abcdef")!=32)goto invalid;strcpy(session,v);}
             else goto invalid;
@@ -154,7 +167,7 @@ int fpv_stream_open(struct fpv_stream_server *s,int fd,const char *query)
     for(unsigned i=0;i<FPV_STREAM_CLIENTS && !s->stopping;i++)if(s->clients[i].fd<0) {
         int copy=fcntl(fd,F_DUPFD_CLOEXEC,0);if(copy<0){pthread_mutex_unlock(&s->mutex);return -1;}
         struct fpv_stream_client *client=&s->clients[i];
-        client->target_hz=target;client->after=after;client->resume=!!(seen&2);strcpy(client->session_id,session);client->fd=copy;
+        client->target_hz=target;client->after=after;client->raw_uyvy=!!(seen&8);client->resume=!!(seen&2);strcpy(client->session_id,session);client->fd=copy;
         pthread_cond_broadcast(&s->changed);pthread_mutex_unlock(&s->mutex);return 0;
     }
     pthread_mutex_unlock(&s->mutex);errno=EBUSY;return -1;

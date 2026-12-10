@@ -24,6 +24,35 @@ def color_fixture(board, extra=None):
 
 
 class HardwareInputColorTest(unittest.TestCase):
+    def test_v9_continuous_supports_wide_on_both_boards(self):
+        for board in ('e200', 'e310'):
+            with self.subTest(board=board):
+                data, manifest = color_fixture(board)
+                cap = manifest['capture']
+                cap.update(register_version=9, continuous_capture=True)
+                cap['wideband_fm'] = True
+                self.assertEqual(validate_xsa(data, manifest, board=board),
+                                 b'fixture-bitstream\x00')
+                cap['wide_standard_hold'] = True
+                self.assertEqual(validate_xsa(data, manifest, board=board),
+                                 b'fixture-bitstream\x00')
+                bad = copy.deepcopy(manifest)
+                del bad['capture']['continuous_capture']
+                with self.assertRaisesRegex(ValueError, 'capture ABI'):
+                    validate_xsa(data, bad, board=board)
+                del bad['capture']['wideband_fm']
+                bad['capture']['continuous_capture'] = True
+                with self.assertRaisesRegex(ValueError, 'capture ABI'):
+                    validate_xsa(data, bad, board=board)
+                del cap['wide_standard_hold']
+                del cap['wideband_fm']
+                if board == 'e310':
+                    with self.assertRaisesRegex(ValueError, 'capture ABI'):
+                        validate_xsa(data, manifest, board=board)
+                else:
+                    self.assertEqual(validate_xsa(data, manifest, board=board),
+                                     b'fixture-bitstream\x00')
+
     def test_v7_api_accepts_exact_contract_for_both_boards(self):
         for board in ('e200', 'e310'):
             with self.subTest(board=board):

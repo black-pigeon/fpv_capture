@@ -8,6 +8,7 @@
 typedef uint32_t u32;typedef uintptr_t dma_addr_t;typedef int dma_cookie_t;
 struct miscdevice {int x;};struct mutex {int held;};struct kref{int x;};
 struct completion{int x;};struct dma_chan{int x;};struct device{int x;};
+struct platform_device{struct device dev;void *data;};
 struct file{void *private_data;};
 struct dma_async_tx_descriptor{void (*callback)(void *);void *callback_param;};
 #define __user
@@ -21,6 +22,16 @@ struct dma_async_tx_descriptor{void (*callback)(void *);void *callback_param;};
 #define dma_rmb() ((void)0)
 static uint32_t regs[8];static struct dma_async_tx_descriptor tx;
 static int issued,started,terminated,aborted,mode;
+static int detached,synchronized,freed,released,put;
+static void *platform_get_drvdata(struct platform_device *pdev){return pdev->data;}
+static void misc_deregister(struct miscdevice *m){detached++;}
+static void mutex_lock(struct mutex *m){assert(!m->held);m->held=1;}
+static void dma_free_coherent(struct device *d,size_t n,void *buf,dma_addr_t addr){freed++;}
+static void dma_release_channel(struct dma_chan *chan){released++;}
+static void spectrum_free(struct kref *r){}
+static void kref_put(struct kref *r,void (*release)(struct kref *)){put++;}
+static void dmaengine_synchronize(struct dma_chan *p){synchronized++;}
+#define dev_err(...) ((void)0)
 static u32 readl(void *p){return *(u32 *)p;}
 static void writel(u32 v,void *p){
     *(u32 *)p=v;
@@ -66,5 +77,15 @@ int main(void)
     assert(!spectrum_ioctl(&f,FPV_SPECTRUM_INFO,(unsigned long)&info));assert(info.bins==2048&&info.averages==16);
     s.gone=true;assert(spectrum_read(&f,(char *)out,8192,&pos)==-ENODEV);
     assert(spectrum_ioctl(&f,FPV_SPECTRUM_INFO,(unsigned long)&info)==-ENODEV);
+    struct spectrum stopped={.regs=regs,.buffer=buf};
+    struct platform_device pdev={.data=&s};
+    mode=6;terminated=aborted=0;
+    assert(!spectrum_remove(&pdev));
+    assert(s.gone&&detached==1&&terminated==1&&synchronized==1&&!aborted);
+    assert(!freed&&!released&&put==1&&!s.lock.held);
+    mode=0;
+    pdev.data=&stopped;
+    assert(!spectrum_remove(&pdev));
+    assert(terminated==2&&aborted==1&&freed==1&&released==1&&put==2);
     return 0;
 }

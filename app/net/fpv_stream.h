@@ -6,7 +6,7 @@ struct fpv_stream_server;
 struct fpv_stream_client {
     struct fpv_stream_server *server;
     pthread_t thread;
-    int fd, resume;
+    int fd, resume, raw_uyvy;
     uint64_t target_hz, after;
     char session_id[33];
 };

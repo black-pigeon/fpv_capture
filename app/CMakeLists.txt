@@ -153,6 +153,8 @@ if(NOT CMAKE_CROSSCOMPILING)
     if(NODE_EXECUTABLE)
         add_test(NAME web-live-lock-controls COMMAND ${NODE_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_web_controls.js)
+        add_test(NAME web-uyvy-video COMMAND ${NODE_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_video_ui.js)
         add_test(NAME spectrum-ui-markers COMMAND ${NODE_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_spectrum_ui.js)
     endif()

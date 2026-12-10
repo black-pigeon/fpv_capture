@@ -17,6 +17,8 @@ for source in linux/fpv_capture/Kconfig linux/fpv_capture/Makefile \
 done
 python3 "$board_dir/../../scripts/apply_patches.py" "$1" "$board_dir/patches/linux"
 
+python3 "$board_dir/../../scripts/apply_patches.py" "$1" "$board_dir/../../common/patches/linux"
+
 # The public ioctl ABI has one canonical source in the repository app/include/.
 exec python3 "$board_dir/../../scripts/install_capture_driver.py" \
     "$board_dir/linux/fpv_capture" \

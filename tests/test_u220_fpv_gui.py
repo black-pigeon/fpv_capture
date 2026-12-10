@@ -1,5 +1,6 @@
 """Host GUI model and subprocess lifecycle checks; no SDR is opened."""
 from pathlib import Path
+import hashlib
 import queue
 import sys
 import tempfile
@@ -12,6 +13,44 @@ from gui_support import Settings, JobRunner
 
 
 class SettingsTest(unittest.TestCase):
+    def test_photo_paths_are_content_keyed_and_both_standards_use_image(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            image = Path(temporary) / 'scene.png'
+            image.write_bytes(b'photo fixture one')
+            settings = Settings.parse('5805', 'PAL', '20', '8', '0', 'type=b200',
+                                      color=True, image=str(image))
+            sha = hashlib.sha256(image.read_bytes()).hexdigest()
+            args = settings.command(Path(temporary), True)
+            self.assertTrue(any(f'/color/images/{sha}/pal/' in a for a in args))
+            self.assertTrue(any(f'/color/images/{sha}/ntsc/' in a for a in args))
+            generators = [cmd for _, cmd in settings.preparation(Path(temporary), True)
+                          if 'generate_fpv.py' in ' '.join(cmd)]
+            self.assertEqual(len(generators), 2)
+            self.assertTrue(all(cmd[cmd.index('--image') + 1] == str(image) for cmd in generators))
+            image.write_bytes(b'different photograph')
+            changed = Settings.parse('5805', 'PAL', '20', '8', '0', 'type=b200',
+                                     color=True, image=str(image))
+            self.assertNotEqual(settings.command(Path(temporary), True), changed.command(Path(temporary), True))
+            with self.assertRaises(ValueError):
+                Settings.parse('5805', 'PAL', '20', '8', '0', 'type=b200', image=str(image))
+            with self.assertRaises(ValueError):
+                Settings.parse('5805', 'PAL', '20', '8', '0', 'type=b200', color=True,
+                               image=str(image.with_name('missing.jpg')))
+
+    def test_color_uses_separate_waveforms_for_both_live_standards(self):
+        settings = Settings.parse('5805', 'PAL', '20', '15', '0', 'type=b200', color=True)
+        args = settings.command(Path('/tmp/project'), transmit=True)
+        self.assertIn('/tmp/project/build/u220-fpv-source/color/pal/signal.json', args)
+        self.assertIn('/tmp/project/build/u220-fpv-source/color/ntsc/signal.json', args)
+        self.assertIn('--bandwidth', args)
+        self.assertEqual(float(args[args.index('--bandwidth') + 1]), 26e6)
+        with tempfile.TemporaryDirectory() as temporary:
+            commands = settings.preparation(Path(temporary), all_standards=True)
+            generators = [cmd for _, cmd in commands if 'generate_fpv.py' in ' '.join(cmd)]
+            self.assertEqual(len(generators), 2)
+            self.assertTrue(all('--color' in cmd for cmd in generators))
+            self.assertTrue(all('--transmit' not in cmd for _, cmd in commands))
+
     def test_units_attenuation_and_transmit_mode(self):
         settings = Settings.parse('5740, 5800.125', 'NTSC', '89.75', '15', '1', 'type=b200,serial=U220200')
         self.assertEqual(settings.frequencies_hz, (5740000000, 5800125000))
@@ -100,6 +139,8 @@ sys.stdin.readline()
         process = runner.process
         with self.assertRaises(ValueError):
             runner.apply(Settings.parse('5800', 'PAL', '89.75', '30', '1', 'type=b200'))
+        with self.assertRaises(ValueError):
+            runner.apply(Settings.parse('5800', 'PAL', '89.75', '30', '0', 'type=b200', color=True))
         updated = Settings.parse('5740,5860', 'NTSC', '89.5', '15', '0', 'type=b200')
         request_id = runner.apply(updated)
         self.assertEqual(request_id, 1)

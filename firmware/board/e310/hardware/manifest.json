@@ -1,18 +1,8 @@
 {
   "format": "e310-fpv-xsa-v1",
   "board": "e310",
-  "xsa": {
-    "file": "e310_fpv.xsa",
-    "sha256": "cba169de7bbd6a76f20dac79710612673fe0fe27ff394d2f33197edcfdeb1928",
-    "bytes": 1557786
-  },
-  "bitstream": {
-    "member": "e310_fpv.bit",
-    "sha256": "4bc2bca28977eb67507018a61e161a11100d7f38d0a656a92e6dd6ec7b657202",
-    "bytes": 4045668
-  },
   "capture": {
-    "register_version": 7,
+    "register_version": 9,
     "packet_version": 2,
     "channels": 4,
     "dma_count": 1,
@@ -20,7 +10,10 @@
     "pixel_formats": [
       "GRAY8",
       "UYVY422"
-    ]
+    ],
+    "continuous_capture": true,
+    "wideband_fm": true,
+    "wide_standard_hold": true
   },
   "ethernet": {
     "interface": "ps-gem-mio",
@@ -37,5 +30,15 @@
     "dma_count": 1,
     "control_base": "0x43c40000",
     "dma_base": "0x40440000"
+  },
+  "xsa": {
+    "file": "e310_fpv.xsa",
+    "sha256": "58ba74c723e28cabe29b18012572fb6d14095ec6a65dc45f8befd197ba108339",
+    "bytes": 1623637
+  },
+  "bitstream": {
+    "member": "e310_fpv.bit",
+    "sha256": "cb7575d0f2221aa90cd93c9bae8886261dca73df247e0845d46a2881d379b313",
+    "bytes": 4045668
   }
 }

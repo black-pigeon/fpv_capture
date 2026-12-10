@@ -22,6 +22,14 @@ struct fpv_capture_config_v3 {
 };
 #define FPV_CAPTURE_PIXEL_FORMAT_GRAY8 0U
 #define FPV_CAPTURE_PIXEL_FORMAT_UYVY422 1U
+/* Same UYVY422 packet; prefer the wide FM source when ready (FPGA ABI 8). */
+#define FPV_CAPTURE_PIXEL_FORMAT_UYVY422_WIDE 2U
+/* Bounded wide-only scan capture; same packet and FPGA mode as WIDE. */
+#define FPV_CAPTURE_PIXEL_FORMAT_UYVY422_SCAN 3U
+#define FPV_CAPTURE_CAP_SCAN_WIDE 1U
+#define FPV_CAPTURE_CAP_CONTINUOUS 2U
+/* Wide continuous capture keeps the standard selected at STREAM_START. */
+#define FPV_CAPTURE_CAP_WIDE_HOLD 4U
 /* state is the coherent hardware word: generation[31:8], reserved[7:4],
  * confidence[3:2], detected_valid[1], detected_NTSC[0]. Periods are in
  * DDC valid samples; invalid detections must be displayed as UNKNOWN. */
@@ -75,6 +83,29 @@ struct fpv_capture_scan_status {
 #define FPV_CAPTURE_SCAN_STATUS _IOR('F', 8, struct fpv_capture_scan_status)
 #define FPV_CAPTURE_CONFIG_V3 _IOW('F', 9, struct fpv_capture_config_v3)
 #define FPV_CAPTURE_GET_CONFIG_V3 _IOR('F', 10, struct fpv_capture_config_v3)
+#define FPV_CAPTURE_GET_CAPS _IOR('F', 11, __u32)
+/* Lock-color stream. read() returns one complete valid packet, in capture
+ * order. A complete frame carrying only FPGA reject bit 0x40 is dropped and
+ * DMA continues. Other packet/transfer errors or read timeout require START. */
+#define FPV_CAPTURE_STREAM_START _IO('F', 12)
+#define FPV_CAPTURE_STREAM_STOP _IO('F', 13)
+/* Most recent packet rejection for a read returning EBADMSG. Optional;
+ * ENOTTY from older drivers leaves the cause unknown. Recovery keeps it. */
+enum fpv_capture_packet_error {
+    FPV_CAPTURE_PACKET_OK,
+    FPV_CAPTURE_PACKET_LENGTH,
+    FPV_CAPTURE_PACKET_MAGIC,
+    FPV_CAPTURE_PACKET_TAG,
+    FPV_CAPTURE_PACKET_SHAPE,
+    FPV_CAPTURE_PACKET_FOOTER,
+    FPV_CAPTURE_PACKET_REJECTED, /* complete packet, FPGA video reject bit */
+    FPV_CAPTURE_PACKET_ERROR_COUNT
+};
+#define FPV_CAPTURE_GET_PACKET_ERROR _IOR('F', 14, __u32)
+/* The raw last word for a footer rejection. Zero can be the cleared guard
+ * left behind by DMA; it does not establish why the trailer was absent.
+ * ENODATA if the last packet result was not a footer rejection. */
+#define FPV_CAPTURE_GET_PACKET_FOOTER _IOR('F', 15, __u32)
 #define FPV_CAPTURE_WIDTH 720U
 #define FPV_CAPTURE_PAL_HEIGHT 576U
 #define FPV_CAPTURE_NTSC_HEIGHT 480U

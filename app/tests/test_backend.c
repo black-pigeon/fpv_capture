@@ -14,7 +14,8 @@
 #include "fpv_backend.h"
 static unsigned inits, begins, commits, configs, los, gains, closes;
 static int inhibited, fail_lo, fail_read, fail_gain;
-static unsigned selected_channel;
+static unsigned selected_channel, stream_starts, stream_stops;
+static int stream_capable, stream_running, stream_not_ready;
 static int fake_open(const char *path,int flags,...) { (void)flags;assert(!strcmp(path,"/dev/fpv-capture"));return 42; }
 static int fake_close(int fd) { assert(fd==42);closes++;return 0; }
 static void put_word(unsigned char *p,uint32_t value) {for(unsigned i=0;i<4;i++)p[i]=(unsigned char)(value>>(8*i));}
@@ -30,12 +31,21 @@ static ssize_t fake_read(int fd,void *buf,size_t count)
 static int fake_ioctl(int fd,unsigned long request,...)
 {
     assert(fd==42);va_list ap;va_start(ap,request);void *arg=va_arg(ap,void *);va_end(ap);
-    if(request==FPV_CAPTURE_GET_CONFIG_V2)memset(arg,0,sizeof(struct fpv_capture_config_v2));
+    if(request==FPV_CAPTURE_GET_CAPS) {
+        if(!stream_capable){errno=ENOTTY;return -1;}
+        *(uint32_t *)arg=FPV_CAPTURE_CAP_CONTINUOUS;
+    } else if(request==FPV_CAPTURE_STREAM_START) {
+        assert(stream_capable&&!stream_running&&!inhibited);
+        if(stream_not_ready){errno=EAGAIN;return -1;}
+        stream_starts++;stream_running=1;
+    } else if(request==FPV_CAPTURE_STREAM_STOP) {
+        stream_stops++;stream_running=0;
+    } else if(request==FPV_CAPTURE_GET_CONFIG_V2)memset(arg,0,sizeof(struct fpv_capture_config_v2));
     else if(request==FPV_CAPTURE_SCAN_STATUS) {
         struct fpv_capture_scan_status *s=arg;memset(s,0,sizeof(*s));s->epoch=begins;s->tuning=inhibited;
     } else if(request==FPV_CAPTURE_TUNE) {
         struct fpv_capture_tune *t=arg;
-        if(t->action==FPV_CAPTURE_TUNE_BEGIN){assert(!inhibited);inhibited=1;begins++;}
+        if(t->action==FPV_CAPTURE_TUNE_BEGIN){assert(!inhibited&&!stream_running);inhibited=1;begins++;}
         else {assert(inhibited);inhibited=0;commits++;}
         t->epoch=begins;
     } else if(request==FPV_CAPTURE_CONFIG_V2){

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 function element(id = '') {
-    return {id, value:'', checked:false, disabled:false, hidden:false, firstChild:{textContent:''},
+    return {id, value:'', checked:false, disabled:false, hidden:false, dataset:{}, firstChild:{textContent:''},
         handlers:{}, addEventListener(type, fn) {this.handlers[type]=fn;},
         replaceChildren() {}, append() {}, setAttribute() {}, reportValidity() {return true;},
         insertRow() {return element();}, insertCell() {return element();}};
@@ -16,10 +16,11 @@ get('scan-form').elements = ['bands','step','repeat','dwell','settle'].map(id =>
 const state = {simulate:false,running:true,mode:'scan',phase:'observing',switching:false,stopping:false,
     frequency_locked:false,signal_present:false,tracks:[],channels:[],gain_target_db:50,gain_pending:false,
     config:{mode:'scan',bands:[[5650e6,5950e6]],step_mhz:6,gain_db:50,dwell_ms:150,settle_ms:20,repeat:1}};
-let current=state;const posts=[];
+let current=state;const posts=[], streams=[], retries=[];
 const context = vm.createContext({document:{getElementById:get,createElement:()=>element()},
-    URLSearchParams, Date, setTimeout() {},
+    URLSearchParams, AbortController, Date, setTimeout(fn, delay) {if(delay===1000)retries.push(fn);},
     fetch:async (url, options={}) => {
+        if (url.startsWith('/api/v1/stream?')) return new Promise((_, reject) => streams.push({reject, signal:options.signal}));
         if (options.method==='POST') posts.push({url,body:options.body});
         return {ok:true,json:async()=>current};
     }});
@@ -47,5 +48,60 @@ const context = vm.createContext({document:{getElementById:get,createElement:()=
     get('unlock').handlers.click();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(new URLSearchParams(posts[1].body).get('mode'),'scan');
+    context.testState={...state,tracks:[{id:1,frequency_hz:5805e6,target_hz:5805e6,
+        standard:'PAL',channel:0,sync_quality:98,age_ms:0,revision:0,has_image:false}]};
+    vm.runInContext('render(testState, true)',context);
+    assert.equal(get('frame').hidden,true);
+    assert.equal(get('frame').src,undefined,'a detection alone must not fetch a BMP');
+    assert.equal(get('download').hidden,true);
+    assert.equal(get('lock-selected').disabled,false);
+    context.testState.tracks[0]={...context.testState.tracks[0],has_image:true,revision:1,width:720,height:576};
+    vm.runInContext('render(testState, true)',context);
+    assert.equal(get('frame').hidden,false);
+    assert.equal(get('frame').src,'/image/1.bmp?revision=1');
+    context.testState.mode='lock';context.testState.lock_hz=5805e6;
+    const t=context.testState.tracks[0];
+    Object.assign(t,{pixel_format:'UYVY422',epoch:4,active:true});
+    vm.runInContext('render(testState, true)',context);
+    assert.equal(get('frame-canvas').hidden,true,'wait for the first stream frame');
+    vm.runInContext('videoReady = videoFresh = true; videoFrameMs = Date.now(); render(testState, true)',context);
+    assert.equal(get('frame-canvas').hidden,false);
+    t.active=false;
+    vm.runInContext('render(testState, true)',context);
+    assert.equal(get('frame-canvas').hidden,false,'keep the last frame on loss of signal');
+    assert.match(get('selected-detail').textContent,/Last frame/);
+    t.active=true;
+    vm.runInContext('render(testState, true)',context);
+    assert.equal(get('frame-canvas').hidden,false,'keep the frame until new video arrives');
+    assert.match(get('selected-detail').textContent,/Last frame/);
+    t.epoch++;
+    vm.runInContext('render(testState, true)',context);
+    assert.equal(get('frame-canvas').hidden,false,'a new tune epoch alone need not blank the same selected signal');
+    streams.at(-1).reject(new Error('Video stream ended'));
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.match(get('selected-detail').textContent,/Last frame/);
+    assert.equal(retries.length,1);
+    const prior=streams.at(-1);
+    retries.pop()();
+    assert.ok(prior.signal.aborted);
+    assert.notEqual(streams.at(-1),prior);
+    assert.equal(get('frame-canvas').hidden,false,'keep the canvas while retrying transport');
+    vm.runInContext('videoFresh = true; videoFrameMs = Date.now(); render(testState, true)',context);
+    assert.doesNotMatch(get('selected-detail').textContent,/Last frame/);
+    vm.runInContext('videoFrameMs = Date.now() - 2000; render(testState, true)',context);
+    assert.match(get('selected-detail').textContent,/Last frame/,'heartbeat without video is not live');
+    t.standard='NTSC';
+    vm.runInContext('render(testState, true)',context);
+    assert.equal(get('frame-canvas').hidden,true,'a different standard must not display the PAL frame');
+    vm.runInContext('videoReady = videoFresh = true; videoFrameMs = Date.now()',context);
+    context.testState.switching=true;
+    vm.runInContext('render(testState, true)',context);
+    assert.equal(get('frame').hidden,true,'do not load the old snapshot while switching');
+    assert.equal(get('frame-canvas').hidden,true,'clear the live frame during an explicit switch');
+    context.testState.switching=false;
+    context.testState.lock_hz=5820e6;
+    vm.runInContext('render(testState, true)',context);
+    assert.equal(get('frame-canvas').hidden,true,'a different frequency must not display the old frame');
+    assert.equal(get('frame').hidden,true,'do not fall back to an image from the old frequency');
     console.log('PASS live lock controls: scan to lock, lock retune, unlock, busy state, preserved settings');
 })().catch(e=>{console.error(e);process.exitCode=1;});

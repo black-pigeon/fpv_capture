@@ -1,5 +1,6 @@
 """GUI-independent validation and owned-subprocess lifecycle for the U220 tool."""
 from dataclasses import dataclass
+import hashlib
 import json
 import math
 import os
@@ -30,9 +31,12 @@ class Settings:
     dwell: float
     channel: int
     device_args: str
+    color: bool = False
+    image: str = ''
+    image_sha256: str = ''
 
     @classmethod
-    def parse(cls, frequency, standard, attenuation, dwell, channel, device_args):
+    def parse(cls, frequency, standard, attenuation, dwell, channel, device_args, color=False, image=''):
         frequencies = []
         for item in frequency.split(','):
             value = finite_number(item.strip(), 'Frequency (MHz)')
@@ -54,7 +58,24 @@ class Settings:
             raise ValueError('TX channel must be 0 or 1.')
         if not device_args.strip():
             raise ValueError('Device arguments must not be empty.')
-        return cls(tuple(frequencies), standard, attenuation, dwell, int(channel), device_args.strip())
+        if type(color) is not bool:
+            raise ValueError('Color must be enabled or disabled.')
+        image, digest = str(image).strip(), ''
+        if image:
+            if not color:
+                raise ValueError('Enable color mode to use a photograph.')
+            path = Path(image).expanduser().resolve()
+            if not path.is_file() or path.stat().st_size > 32 * 1024 * 1024:
+                raise ValueError('Choose an existing JPEG/PNG file, at most 32 MiB.')
+            image, digest = str(path), hashlib.sha256(path.read_bytes()).hexdigest()
+        return cls(tuple(frequencies), standard, attenuation, dwell, int(channel), device_args.strip(),
+                   color, image, digest)
+
+    def waveform_root(self, root):
+        base = Path(root) / 'build/u220-fpv-source'
+        if not self.color:
+            return base
+        return base / 'color/images' / self.image_sha256 if self.image else base / 'color'
 
     def control_payload(self, request_id):
         return dict(id=request_id, frequencies_hz=list(self.frequencies_hz), standard=self.standard,
@@ -62,16 +83,21 @@ class Settings:
 
     def command(self, root, transmit):
         base = Path(root) / 'build/u220-fpv-source'
-        directory = base / self.standard
+        waveforms = self.waveform_root(root)
+        directory = waveforms / self.standard
         command = [str(base / 'u220_fpv_tx'), '--input', str(directory / f'{self.standard}_fpv_30m72.cs16'),
                 '--metadata', str(directory / 'signal.json'), '--args', self.device_args,
                 '--channel', str(self.channel), '--freqs', ','.join(map(str, self.frequencies_hz)),
                 '--attenuation', f'{self.attenuation:g}', '--dwell', f'{self.dwell:g}',
                 '--transmit' if transmit else '--dry-run']
+        if self.color:
+            # Wide-FM color diagnostics must not inherit the legacy 16 MHz
+            # grayscale TX filter. Match the bounded RF baseline setup.
+            command += ['--bandwidth', '26e6']
         if transmit:
             alternate = 'ntsc' if self.standard == 'pal' else 'pal'
-            command += ['--live-control', '--alternate-input', str(base / alternate / f'{alternate}_fpv_30m72.cs16'),
-                        '--alternate-metadata', str(base / alternate / 'signal.json')]
+            command += ['--live-control', '--alternate-input', str(waveforms / alternate / f'{alternate}_fpv_30m72.cs16'),
+                        '--alternate-metadata', str(waveforms / alternate / 'signal.json')]
         return command
 
     def preparation(self, root, all_standards=False):
@@ -84,7 +110,7 @@ class Settings:
         if not binary.is_file() or any(p.is_file() and p.stat().st_mtime > binary.stat().st_mtime for p in inputs):
             commands.append(('Building sender', ['bash', str(source / 'build.sh'), str(base)]))
         for standard in (('pal', 'ntsc') if all_standards else (self.standard,)):
-            directory = base / standard
+            directory = self.waveform_root(root) / standard
             manifest = directory / 'signal.json'
             iq = directory / f'{standard}_fpv_30m72.cs16'
             try:
@@ -92,12 +118,28 @@ class Settings:
                 reusable = (iq.is_file() and meta['standard'] == standard and
                             meta['bytes'] == iq.stat().st_size and meta['iq_file'] == iq.name and
                             manifest.stat().st_mtime >= (source / 'generate_fpv.py').stat().st_mtime)
+                if self.color:
+                    reusable = (reusable and meta.get('video_encoding') == 'color-cvbs' and
+                                manifest.stat().st_mtime >= (source / 'color_video.py').stat().st_mtime)
+                    if self.image:
+                        reusable = (reusable and meta.get('pattern') == 'image' and
+                                    isinstance(meta.get('source_image'), dict) and
+                                    meta['source_image'].get('sha256') == self.image_sha256)
+                    else:
+                        reusable = reusable and meta.get('pattern') == 'bars'
+                else:
+                    reusable = reusable and meta.get('video_encoding', 'grayscale-cvbs') == 'grayscale-cvbs'
             except (OSError, ValueError, KeyError, TypeError):
                 reusable = False
             if not reusable:
                 commands.append((f'Generating {standard.upper()} signal',
                                  [sys.executable, str(source / 'generate_fpv.py'), '--standard', standard,
-                                  '--output-dir', str(directory)]))
+                                  '--output-dir', str(directory)] + (['--color'] if self.color else []) +
+                                 (['--image', self.image] if self.image else [])))
+            if self.color:
+                commands.append((f'Verifying {standard.upper()} color IQ offline',
+                                 [sys.executable, str(source / 'verify_color.py'),
+                                  '--metadata', str(manifest)]))
         return commands
 
 
@@ -184,8 +226,11 @@ class JobRunner:
                     or self.process is None or self.process.poll() is not None):
                 raise RuntimeError('Wait for the transmitter to be ready before applying changes.')
             if self.active_settings and (settings.channel != self.active_settings.channel or
-                                        settings.device_args != self.active_settings.device_args):
-                raise ValueError('Stop TX before changing device arguments or TX channel.')
+                                        settings.device_args != self.active_settings.device_args or
+                                        settings.color != self.active_settings.color or
+                                        settings.image != self.active_settings.image or
+                                        settings.image_sha256 != self.active_settings.image_sha256):
+                raise ValueError('Stop TX before changing device arguments, TX channel, color mode or image.')
             self.request_id += 1
             request_id = self.request_id
             self.pending_id = request_id

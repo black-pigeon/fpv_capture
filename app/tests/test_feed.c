@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -42,6 +43,15 @@ int main(void)
     pthread_t thread;assert(pthread_create(&thread,NULL,waiting,&other)==0);
     usleep(10000);fpv_feed_close(&other);pthread_join(thread,NULL);
     assert(fpv_feed_publish(&other,&(struct fpv_feed_meta){0},"x",1)==-1&&errno==ECANCELED);
+    unsigned char *owned=malloc(4);assert(owned);owned[3]=253;
+    const struct fpv_feed_meta meta={.target_hz=5800000000ULL};
+    assert(fpv_feed_publish_owned(&other,&meta,FPV_FEED_FORMAT_BMP,owned,3,1,NULL)==-1&&errno==ECANCELED);
+    assert(!fpv_feed_publish_owned(&feed,&meta,FPV_FEED_FORMAT_BMP,owned,3,1,&held));
+    assert(fpv_feed_next(&feed,&cursor,0,0,&frame,&dropped)==1&&frame==held);
+    assert(frame->data==owned+3&&frame->data[0]==253);
+    fpv_feed_release(&feed,frame);
+    for(unsigned i=0;i<FPV_FEED_CAPACITY;i++)put(&feed,meta.target_hz,0);
+    assert(held->data[0]==253);fpv_feed_release(&feed,held);
     fpv_feed_destroy(&other);fpv_feed_destroy(&feed);
     puts("PASS feed: order, filters, overflow, ref lifetime, timeout and close");return 0;
 }

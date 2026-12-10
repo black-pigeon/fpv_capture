@@ -23,6 +23,8 @@ class TkSmokeTest(unittest.TestCase):
             self.app.runner.stop()
             self.app.runner.thread.join(timeout=10)
         try:
+            if not self.app.closing:
+                self.window.after_cancel(self.app.poll_id)
             self.window.destroy()
         except Exception:
             pass
@@ -103,11 +105,74 @@ for line in sys.stdin:
         self.spin_until(lambda: self.app.status.get() == 'Stopped')
         self.assertEqual(str(self.app.apply_button['state']), 'disabled')
 
+    def test_color_standards_offline_and_preview(self):
+        self.app.color.set(True)
+        self.app.device_args.set('type=device_that_does_not_exist')
+        for standard in ('PAL', 'NTSC'):
+            self.app.standard.set(standard)
+            self.app._preview()
+            self.app.start(False)
+            self.spin_until(lambda: self.app.status.get() == 'Offline check passed')
+            self.app._preview()
+            self.assertIsNotNone(self.app.preview_image)
+            self.assertTrue(self.app._settings().color)
+        log = self.app.log.get('1.0', 'end')
+        self.assertIn('color/pal/signal.json', log)
+        self.assertIn('color/ntsc/signal.json', log)
+        self.assertEqual(log.count('verify_color.py'), 2)
+        self.assertIn('26e6', log)
+        self.assertNotIn('--transmit', log)
+
+    def test_photo_picker_enables_color_and_preserves_preview(self):
+        import tempfile
+        from unittest.mock import patch
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'scene.png'
+            Image.new('RGB', (640, 360), (20, 140, 220)).save(path)
+            with patch('gui.filedialog.askopenfilename', return_value=str(path)):
+                self.app.choose_image()
+            self.window.update()
+            self.assertTrue(self.app.color.get())
+            self.assertEqual(self.app.image_path.get(), str(path))
+            self.assertIsNotNone(self.app.preview_image)
+            self.assertEqual(self.app._settings().image, str(path))
+            self.app.device_args.set('type=device_that_does_not_exist')
+            for standard in ('PAL', 'NTSC'):
+                self.app.standard.set(standard)
+                self.app.start(False)
+                self.spin_until(lambda: self.app.status.get() == 'Offline check passed')
+                self.assertIsNotNone(self.app.preview_image)
+            log = self.app.log.get('1.0', 'end')
+            self.assertIn('--image', log)
+            self.assertIn('/color/images/', log)
+            self.assertNotIn('--transmit', log)
+            self.app.clear_image()
+            self.assertEqual(self.app.image_path.get(), '')
+
     def test_invalid_parameters_do_not_start_job(self):
         self.app.frequency.set('nan')
         self.app.start(True)
         self.assertFalse(self.app.runner.busy)
         self.assertEqual(self.app.status.get(), 'Check settings')
+
+    def test_oversized_photo_is_shown_as_a_preview_error(self):
+        import struct
+        import tempfile
+        import zlib
+        def chunk(kind, data):
+            return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'oversized.png'
+            header = struct.pack('>IIBBBBB', 200000, 200000, 8, 2, 0, 0, 0)
+            path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) +
+                             chunk(b'IDAT', zlib.compress(b'')) + chunk(b'IEND', b''))
+            self.app.image_path.set(str(path))
+            self.app.color.set(True)
+            self.app._preview()
+            self.assertIsNone(self.app.preview_image)
+            self.assertIn('Cannot load photo', str(self.app.image_label['text']))
+            self.assertFalse(self.app.runner.busy)
 
     def test_window_close_stops_owned_worker(self):
         self.app.runner.start_commands([('Dummy worker', [sys.executable, '-u', '-c',

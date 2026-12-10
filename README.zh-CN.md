@@ -32,7 +32,7 @@
 
 PAL/NTSC 自动识别。搜索组合 AD9361 射频调谐与四路 DDC 基带调谐，搜索步进默认 6 MHz。
 
-彩色采集内部使用 UYVY422，网页显示 24 位 BMP，同时兼容灰度图像。彩色画质仍在优化，请结合实际 PAL/NTSC 信号源测试。
+扫频显示灰度快照；锁频时，浏览器通过 Canvas 显示实时 UYVY422 彩色视频。仍可用 **Save BMP** 保存图像。
 
 网页 **SPECTRUM** 显示原始 IQ 的 2048 点 FFT（61.44 MSPS，30 kHz 频点间隔）。扫频时拼接各窗口的中心 54 MHz，定频时持续刷新；灰色曲线表示旧数据，纵轴为 dBFS。青色线标出频段边界，带 `//` 的阴影区域表示未扫描的间隔，并压缩显示，为扫描频段留出更多空间。
 
@@ -45,6 +45,8 @@ python3 tools/fpv_receiver/receive.py --url http://192.168.1.10 --output fpv-rec
 # 锁定频点并持续接收，Ctrl+C 结束
 python3 tools/fpv_receiver/receive.py --url http://192.168.1.10 --lock-mhz 5800 --gain-db 30
 ```
+
+需要原始彩色数据时，在流地址后加 `?format=uyvy422`。彩色部分的类型为 `application/x-fpv-uyvy422`，每两像素按 `U0 Y0 V0 Y1` 排列，使用 BT.601 限幅，先传偶数行再传奇数行（从第 0 行起算）。元数据包含像素格式、尺寸、制式、帧 ID 和 FPGA 序号；灰度仍以 BMP 发送。
 
 `GET /api/spectrum` 返回拼接频谱、频率坐标、接收增益和数据年龄。
 

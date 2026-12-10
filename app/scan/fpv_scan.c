@@ -186,3 +186,39 @@ unsigned char *fpv_scan_bmp_rgb24(const unsigned char *rgb,unsigned w,unsigned h
     }
     *size=bytes;return p;
 }
+
+static unsigned char uyvy_component(int v)
+{
+    if(v<=0)return 0;
+    if(v>=255*256)return 255;
+    return (unsigned char)(v/256);
+}
+static void uyvy_rgb(const unsigned char *src,unsigned char *dst)
+{
+    int u=(int)src[0]-128,v=(int)src[2]-128;
+    for(unsigned i=0;i<2;i++) {
+        int c=298*((int)src[1+2*i]-16)+128;
+        dst[3*i]=uyvy_component(c+409*v);
+        dst[3*i+1]=uyvy_component(c-100*u-208*v);
+        dst[3*i+2]=uyvy_component(c+516*u);
+    }
+}
+unsigned char *fpv_scan_bmp_uyvy422(const unsigned char *uyvy,unsigned w,unsigned h,size_t *size)
+{
+    if(!uyvy||!size||!w||w>720||(w&1)||!h||h>576)return NULL;
+    unsigned stride=(w*3+3)&~3U;size_t bytes=54+(size_t)stride*h;
+    unsigned char *p=calloc(1,bytes);if(!p)return NULL;
+    p[0]='B';p[1]='M';put32(p+2,(uint32_t)bytes);put32(p+10,54);put32(p+14,40);
+    put32(p+18,w);put32(p+22,(uint32_t)-(int32_t)h);p[26]=1;p[28]=24;put32(p+34,stride*h);
+    for(unsigned y=0;y<h;y++) {
+        unsigned row=y/2+(y&1)*((h+1)/2);
+        const unsigned char *src=uyvy+(size_t)row*w*2;
+        unsigned char *dst=p+54+(size_t)y*stride;
+        for(unsigned x=0;x<w;x+=2,src+=4,dst+=6) {
+            unsigned char rgb[6];uyvy_rgb(src,rgb);
+            dst[0]=rgb[2];dst[1]=rgb[1];dst[2]=rgb[0];
+            dst[3]=rgb[5];dst[4]=rgb[4];dst[5]=rgb[3];
+        }
+    }
+    *size=bytes;return p;
+}

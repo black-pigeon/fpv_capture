@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 import queue
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, ttk
 
 from gui_support import JobRunner, Settings
 
@@ -23,6 +23,9 @@ class TransmitterGUI:
         self.preview_image = None
         self.frequency = tk.StringVar(value='5800')
         self.standard = tk.StringVar(value='PAL')
+        self.color = tk.BooleanVar(value=False)
+        self.image_path = tk.StringVar(value='')
+        self.image_name = tk.StringVar(value='Color bars (no photo selected)')
         self.attenuation = tk.StringVar(value='89.75')
         self.duration = tk.StringVar(value='15')
         self.channel = tk.StringVar(value='0')
@@ -31,8 +34,8 @@ class TransmitterGUI:
         self.detail = tk.StringVar(value='Set parameters, then check offline or start a timed transmission.')
         self.card_detail = tk.StringVar()
         window.title('U220 FPV Signal Source')
-        window.geometry('1040x880')
-        window.minsize(960, 820)
+        window.geometry('1040x940')
+        window.minsize(960, 900)
         window.configure(bg='#eef2f6')
         self._build()
         self._preview()
@@ -56,7 +59,7 @@ class TransmitterGUI:
         outer = ttk.Frame(self.window, padding=22)
         outer.pack(fill='both', expand=True)
         ttk.Label(outer, text='U220 FPV Signal Source', style='Title.TLabel').pack(anchor='w')
-        ttk.Label(outer, text='PAL / NTSC grayscale FM  ·  USB UHD  ·  30.72 MSPS',
+        ttk.Label(outer, text='PAL / NTSC color or grayscale FM  ·  USB UHD  ·  30.72 MSPS',
                   style='Subtitle.TLabel').pack(anchor='w', pady=(5, 16))
         body = ttk.Frame(outer)
         body.pack(fill='x')
@@ -85,12 +88,25 @@ class TransmitterGUI:
         args = ttk.Entry(config, textvariable=self.device_args)
         args.grid(row=9, column=0, columnspan=2, sticky='ew')
         self.controls.append(args)
-        preview = ttk.LabelFrame(body, text='Source test card · preview')
+        color = ttk.Checkbutton(config, text='Color CVBS (stop TX to change source)',
+                                variable=self.color, command=self._preview)
+        color.grid(row=10, column=0, columnspan=2, sticky='w', pady=(10, 0))
+        self.controls.append(color)
+        photo = ttk.Frame(config)
+        photo.grid(row=11, column=0, columnspan=2, sticky='ew', pady=(8, 4))
+        self.photo_button = ttk.Button(photo, text='Choose photo…', command=self.choose_image)
+        self.photo_button.pack(side='left')
+        self.bars_button = ttk.Button(photo, text='Use color bars', command=self.clear_image)
+        self.bars_button.pack(side='left', padx=(8, 0))
+        self.controls.extend((self.photo_button, self.bars_button))
+        ttk.Label(config, textvariable=self.image_name, style='Subtitle.TLabel', wraplength=380).grid(
+            row=12, column=0, columnspan=2, sticky='w')
+        preview = ttk.LabelFrame(body, text='Source image · preview')
         preview.grid(row=0, column=1, sticky='nsew', padx=(10, 0))
         self.image_label = ttk.Label(preview, anchor='center', background='#172027', foreground='white')
         self.image_label.pack(fill='both', expand=True)
         ttk.Label(preview, textvariable=self.card_detail, style='Subtitle.TLabel').pack(anchor='w', pady=(12, 4))
-        ttk.Label(preview, text='Preview shows the source card.\nReceiver images are available in the E200 web UI.',
+        ttk.Label(preview, text='Preview shows the source card.\nReceiver images are available in the SDR web UI.',
             style='Subtitle.TLabel').pack(anchor='w')
         actions = ttk.Frame(outer)
         actions.pack(fill='x', pady=(18, 12))
@@ -125,12 +141,42 @@ class TransmitterGUI:
         self.card_detail.set('PAL · 720 × 576 · 50 fields/s' if standard == 'pal' else
                              'NTSC · 720 × 480 · 59.94 fields/s')
         path = self.root / 'build/u220-fpv-source' / standard / 'test_card.png'
+        if self.color.get():
+            path = self.root / 'build/u220-fpv-source/color' / standard / 'test_card.png'
+        self.image_name.set(Path(self.image_path.get()).name if self.image_path.get() else
+                            'Color bars (no photo selected)')
         try:
-            self.preview_image = tk.PhotoImage(file=str(path)).subsample(2)
+            if self.color.get() and self.image_path.get():
+                from PIL import ImageTk
+                from color_video import LANCZOS, load_image
+                fitted, _ = load_image(self.image_path.get(), standard)
+                self.preview_image = ImageTk.PhotoImage(fitted.resize((360, fitted.height // 2),
+                    LANCZOS), master=self.window)
+            else:
+                self.preview_image = tk.PhotoImage(file=str(path)).subsample(2)
             self.image_label.configure(image=self.preview_image, text='')
-        except tk.TclError:
+        except (tk.TclError, OSError, ValueError) as error:
             self.preview_image = None
-            self.image_label.configure(image='', text='Test card appears after signal preparation.')
+            text = ('Cannot load photo: ' + str(error) if self.image_path.get() and self.color.get() else
+                    'Source appears after signal preparation.')
+            self.image_label.configure(image='', text=text)
+
+    def choose_image(self):
+        if self.runner.busy or self.closing:
+            return
+        path = filedialog.askopenfilename(parent=self.window, title='Choose a color photo',
+            filetypes=(('JPEG / PNG', '*.jpg *.jpeg *.png *.JPG *.JPEG *.PNG'),))
+        if path:
+            self.image_path.set(path)
+            self.color.set(True)
+            self._preview()
+
+    def clear_image(self):
+        if self.runner.busy or self.closing:
+            return
+        self.image_path.set('')
+        self.color.set(True)
+        self._preview()
 
     def _append(self, text):
         self.log.configure(state='normal')
@@ -172,7 +218,8 @@ class TransmitterGUI:
 
     def _settings(self):
         return Settings.parse(self.frequency.get(), self.standard.get(), self.attenuation.get(),
-                              self.duration.get(), self.channel.get(), self.device_args.get())
+                              self.duration.get(), self.channel.get(), self.device_args.get(), self.color.get(),
+                              self.image_path.get() if self.color.get() else '')
 
     def apply(self):
         try:

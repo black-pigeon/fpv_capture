@@ -55,11 +55,12 @@ try:
     assert request('POST', '/api/start', form)[0] == 409
     for _ in range(100):
         state = json.loads(request('GET', '/api/status')[2])
-        if state['tracks']: break
+        if any(t['has_image'] for t in state['tracks']): break
         time.sleep(.02)
     else: raise AssertionError(state)
     assert state['simulate'] and state['running']
-    track = state['tracks'][0]
+    assert 'lock_perf' not in state
+    track = next(t for t in state['tracks'] if t['has_image'])
     assert track['epoch'] > 0 and abs(track['frequency_hz'] - 5800000000) <= 469
     status, kind, image = request('GET', f"/image/{track['id']}.bmp")
     assert status == 200 and kind == 'image/bmp' and image[:2] == b'BM'
@@ -95,6 +96,10 @@ try:
     assert state['board'] == os.environ.get('FPV_EXPECT_BOARD', 'e200')
     assert state['rx_port'] == 'A_BALANCED'
     assert state['running'] and state['signal_present'] and state['rounds'] == 0
+    perf = state['lock_perf']
+    assert perf['attempts'] >= state['captured_frames']
+    assert perf['attempt_us'] >= perf['read_us'] + perf['convert_us']
+    assert not any(perf[k] for k in ('timeouts', 'bad_packets', 'no_link', 'other_errors', 'publish_errors', 'feed_errors'))
     assert state['lo_hz'] == state['lock_hz'] == 5800000000 and len(state['channels']) == 1
     assert state['ddc_tunes'] == state['rf_tunes'] == 1
     first_track = state['tracks'][0]

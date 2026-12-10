@@ -9,15 +9,29 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#define FPV_SCAN_CAPTURE_TIMEOUT_MS 220U
+#define FPV_LOCK_CAPTURE_TIMEOUT_MS 350U
+
 void fpv_backend_init(struct fpv_backend *b,int simulate) { memset(b,0,sizeof(*b));b->fd=-1;b->radio.frontend.fd=-1;b->simulate=simulate; }
+int fpv_backend_stop_stream(struct fpv_backend *b)
+{
+    if(!b->stream_active)return 0;
+    if(ioctl(b->fd,FPV_CAPTURE_STREAM_STOP,NULL)<0)return -1;
+    b->stream_active=0;
+    return 0;
+}
 void fpv_backend_close(struct fpv_backend *b)
 {
     if(b->fd>=0)close(b->fd);
     fpv_radio_close(&b->radio);
-    b->fd=-1;b->phy=NULL;b->radio_valid=0;b->rf_pending=0;b->frame_config_valid=0;b->color_support=0;b->pixel_format=FPV_CAPTURE_PIXEL_FORMAT_GRAY8;
+    b->wide_hold_supported=0;
+    b->fd=-1;b->stream_active=0;b->stream_support=0;b->phy=NULL;b->radio_valid=0;b->rf_pending=0;b->frame_config_valid=0;b->color_support=0;b->pixel_format=FPV_CAPTURE_PIXEL_FORMAT_GRAY8;
 }
 int fpv_backend_open(struct fpv_backend *b,const struct fpv_scan_config *cfg,uint64_t lo)
 {
+    const char *narrow=getenv("FPV_CAPTURE_NARROW");
+    b->scan_gray=cfg->mode==FPV_SCAN_MODE_SCAN;
+    b->prefer_wide=!b->scan_gray && !(narrow && !strcmp(narrow,"1"));
     setenv("NO_OS_GPIOCHIP","/dev/gpiochip0",0);
     if(!b->radio_valid) {
         if(!b->simulate)fpv_radio_close(&b->radio);
@@ -46,6 +60,7 @@ int fpv_backend_tune(struct fpv_backend *b,const struct fpv_scan_hop *h,unsigned
     int gain_changed=!b->radio_valid||b->radio_gain!=gain;
     b->rf_changed=b->rf_pending||lo_changed||gain_changed;
     if(b->simulate){b->radio_lo_hz=h->lo_hz;b->radio_gain=gain;b->radio_valid=1;b->rf_pending=0;b->epoch++;return 0;}
+    if(fpv_backend_stop_stream(b)<0)return -1;
     struct fpv_capture_tune t={FPV_CAPTURE_TUNE_BEGIN,0};
     if(ioctl(b->fd,FPV_CAPTURE_TUNE,&t)<0)return -1;
     b->epoch=t.epoch;
@@ -58,7 +73,8 @@ int fpv_backend_tune(struct fpv_backend *b,const struct fpv_scan_hop *h,unsigned
         b->radio_valid=0;errno=EIO;return -1;
     }
     b->radio_lo_hz=h->lo_hz;b->radio_gain=gain;b->radio_valid=1;b->rf_pending=0;
-    b->config=(struct fpv_capture_config_v2){.config={.channel=0,.enable_mask=h->enable_mask,.timeout_ms=350},.auto_mask=h->enable_mask};
+    b->config=(struct fpv_capture_config_v2){.config={.channel=0,.enable_mask=h->enable_mask,
+        .timeout_ms=b->scan_gray?FPV_SCAN_CAPTURE_TIMEOUT_MS:FPV_LOCK_CAPTURE_TIMEOUT_MS},.auto_mask=h->enable_mask};
     for(unsigned i=0;i<4;i++)b->config.config.cfo[i]=h->cfo[i];
     int ret=ioctl(b->fd,FPV_CAPTURE_CONFIG_V2,&b->config);
     b->frame_config_valid=ret==0;
@@ -79,6 +95,7 @@ int fpv_backend_set_gain(struct fpv_backend *b,unsigned gain)
     if(!b->radio_valid||b->rf_pending){errno=ENODEV;return -1;}
     if(gain==b->radio_gain)return 0;
     if(b->simulate){b->radio_gain=gain;b->epoch++;return 0;}
+    if(fpv_backend_stop_stream(b)<0)return -1;
     struct fpv_capture_tune t={FPV_CAPTURE_TUNE_BEGIN,0};
     if(ioctl(b->fd,FPV_CAPTURE_TUNE,&t)<0)return -1;
     b->epoch=t.epoch;
@@ -110,6 +127,7 @@ int fpv_backend_frame(struct fpv_backend *b,unsigned ch,unsigned *std,unsigned c
 {
     *gray=NULL;
     if(ch>3){errno=EINVAL;return -1;}
+    if(fpv_backend_stop_stream(b)<0)return -1;
     *gray=malloc(720*576);if(!*gray)return -1;
     if(b->simulate) {
         *std=llabs((int64_t)b->hop.actual_hz[ch]-5860000000LL)<=1000000;

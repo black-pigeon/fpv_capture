@@ -45,13 +45,26 @@ static uint8_t component(int numerator)
     if(numerator>=255*256)return 255;
     return (uint8_t)(numerator/256);
 }
-static void pixel(uint8_t *rgb,int y,int u,int v)
+static void pixel(uint8_t *rgb,int y,int r,int g,int b)
 {
-    int c=298*(y-16);
-    rgb[0]=component(c+409*v+128);
-    rgb[1]=component(c-100*u-208*v+128);
-    rgb[2]=component(c+516*u+128);
+    int c=298*(y-16)+128;
+    rgb[0]=component(c+r);
+    rgb[1]=component(c+g);
+    rgb[2]=component(c+b);
 }
+int fpv_frame_parse_uyvy422(const void *packet,size_t size,struct fpv_frame_info *info,
+                            uint8_t *uyvy,size_t capacity)
+{
+    struct fpv_frame_info parsed;unsigned bpp;const uint8_t *p=packet;
+    if(!info)return -EINVAL;
+    int ret=validate(packet,size,&parsed,&bpp);if(ret)return ret;
+    if(bpp!=2)return -EOPNOTSUPP;
+    size_t bytes=(size_t)parsed.width*parsed.height*2;
+    if(uyvy && capacity<bytes)return -ENOSPC;
+    if(uyvy)memcpy(uyvy,p+16,bytes);
+    *info=parsed;return 0;
+}
+
 int fpv_frame_parse_rgb24(const void *packet,size_t size,struct fpv_frame_info *info,
                          uint8_t *rgb,size_t capacity)
 {
@@ -66,8 +79,11 @@ int fpv_frame_parse_rgb24(const void *packet,size_t size,struct fpv_frame_info *
             if(bpp==1)for(unsigned x=0;x<parsed.width;x++)
                 dst[3*x]=dst[3*x+1]=dst[3*x+2]=src[x];
             else for(unsigned x=0;x<parsed.width;x+=2,src+=4,dst+=6) {
-                pixel(dst,src[1],(int)src[0]-128,(int)src[2]-128);
-                pixel(dst+3,src[3],(int)src[0]-128,(int)src[2]-128);
+                /* UYVY shares chroma across the two luma samples. */
+                int u=(int)src[0]-128,v=(int)src[2]-128;
+                int r=409*v,g=-100*u-208*v,b=516*u;
+                pixel(dst,src[1],r,g,b);
+                pixel(dst+3,src[3],r,g,b);
             }
         }
     *info=parsed;return 0;

@@ -91,7 +91,7 @@ try:
     assert request('POST','/api/stop')[0]==200
     live.close();only.close();time.sleep(1.2)
     # Invalid subscription queries must not consume any worker slot.
-    for query in ('?target_hz=-1','?target_hz=1&target_hz=2','?after=1','?unknown=x',
+    for query in ('?target_hz=-1','?target_hz=1&target_hz=2','?after=1','?unknown=x', '?format=rgb', '?format=uyvy422&format=uyvy422',
                   '?target_hz=18446744073709551616','?session_id='+session+'&after=-1'):
         assert request('GET','/api/v1/stream'+query)[0]==400,query
     reset,_,reset_hello=stream('?session_id='+'0'*32+'&after=0')

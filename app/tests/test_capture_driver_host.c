@@ -12,6 +12,7 @@
 #include <linux/fpv_capture.h>
 
 typedef uint32_t u32;
+typedef uint64_t u64;
 typedef uint8_t u8;
 typedef uintptr_t dma_addr_t;
 typedef int dma_cookie_t;
@@ -22,7 +23,22 @@ struct completion { int done; };
 struct dma_chan { int unused; };
 struct device { int unused; };
 struct file { void *private_data; int f_flags; };
-struct dma_async_tx_descriptor { void (*callback)(void *); void *callback_param; };
+enum { DMA_TRANS_NOERROR, DMA_TRANS_READ_FAILED };
+struct dmaengine_result { int result; u32 residue; };
+struct dma_async_tx_descriptor {
+    void (*callback)(void *);
+    void *callback_param;
+    void (*callback_result)(void *, const struct dmaengine_result *);
+};
+typedef struct { int held; } spinlock_t;
+typedef int wait_queue_head_t;
+#define spin_lock_irqsave(lock, flags) do { (flags)=0; assert(!(lock)->held); (lock)->held=1; } while (0)
+#define spin_unlock_irqrestore(lock, flags) do { (void)(flags); assert((lock)->held); (lock)->held=0; } while (0)
+#define READ_ONCE(v) (v)
+#define dma_wmb() ((void)0)
+#define wake_up_interruptible(wq) ((void)(wq))
+#define wait_event_interruptible_timeout(wq, condition, ticks) \
+    ((void)(wq), signal_pending(current) ? -ERESTARTSYS : (condition) ? 1 : (jiffies += (ticks), 0))
 #define __iomem
 #define __user
 #define ERESTARTSYS 512
@@ -39,6 +55,8 @@ struct dma_async_tx_descriptor { void (*callback)(void *); void *callback_param;
 #define dma_rmb() ((void)0)
 #define pr_warn_ratelimited(...) ((void)0)
 static unsigned long jiffies;
+#define NSEC_PER_MSEC 1000000UL
+#define ktime_get_ns() ((u64)jiffies * NSEC_PER_MSEC)
 static int signal_pending(void *task);
 static u32 readl(void *address);
 static void writel(u32 value, void *address);
@@ -56,7 +74,13 @@ static void complete(struct completion *done) { done->done = 1; }
 static void reinit_completion(struct completion *done) { done->done = 0; }
 static int mutex_lock_interruptible(struct mutex *lock) { assert(!lock->held); lock->held = 1; return 0; }
 static void mutex_unlock(struct mutex *lock) { assert(lock->held); lock->held = 0; }
-static int copy_to_user(void *to, const void *from, size_t size) { memcpy(to, from, size); return 0; }
+static void (*during_copy)(void);
+static int copy_to_user(void *to, const void *from, size_t size)
+{
+    if (during_copy) during_copy();
+    memcpy(to, from, size);
+    return 0;
+}
 #define copy_from_user copy_to_user
 static u32 get_unaligned_le32(const u8 *p)
 { return p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24); }
@@ -93,6 +117,7 @@ static void accept_tune(unsigned command)
         registers[REG_EPOCH / 4] += wrong_tune_epoch ? 2 : 1;
 }
 static size_t dma_len;
+static dma_addr_t dma_target;
 static u32 states[4];
 static unsigned reg_offset(void *address)
 { return (u8 *)address - (u8 *)registers; }
@@ -119,6 +144,7 @@ static u32 readl(void *address)
         radio_clock && jiffies >= acknowledge_at) {
         registers[REG_STATUS / 4] &= ~STATUS_SNAPSHOT_PENDING;
         registers[REG_LOCK / 4] = snapshots >= lock_after ? BIT(2) : 0;
+        registers[REG_SNAP_FLAGS/4] |= registers[REG_LOCK/4];
         for (unsigned i = 0; i < 4; i++) {
             registers[(REG_DETECT + 12 * i) / 4] =
                 snapshots <= invalid_until ? 0 : states[i];
@@ -146,8 +172,12 @@ static void writel(u32 value, void *address)
             pending_command = value;
             tune_due = jiffies + tune_delay;
         } else accept_tune(value);
+    } else if (value == 64) { /* Continuous START, local ABI literal. */
+        assert(dma_issued && dma_target && !(registers[REG_STATUS / 4] & (BIT(0)|BIT(1))));
+        starts++;
+        registers[REG_STATUS / 4] |= BIT(0);
     } else if (value == CMD_SNAPSHOT) {
-        assert(!(registers[REG_STATUS / 4] & STATUS_BUSY));
+        assert(!(registers[REG_STATUS / 4] & STATUS_SNAPSHOT_PENDING));
         snapshots++;
         registers[REG_SNAP_EPOCH/4]=registers[REG_EPOCH/4];
         registers[REG_SNAP_FLAGS/4]=registers[REG_TUNE/4]<<8;
@@ -193,7 +223,8 @@ static struct dma_async_tx_descriptor *dmaengine_prep_slave_single(
     struct dma_chan *chan, dma_addr_t address, size_t len, int direction, int flags)
 {
     assert(direction == DMA_DEV_TO_MEM && flags == (DMA_PREP_INTERRUPT | DMA_CTRL_ACK));
-    prepared++; dma_len = len;
+    prepared++; dma_len = len; dma_target = address;
+    memset(&descriptor, 0, sizeof(descriptor));
     return prepare_failure ? NULL : &descriptor;
 }
 static dma_cookie_t dmaengine_submit(struct dma_async_tx_descriptor *desc) { return 1; }
@@ -208,6 +239,7 @@ static long wait_for_completion_interruptible_timeout(struct completion *done, u
 }
 static void reset(void)
 {
+    during_copy = NULL;
     memset(&fpv, 0, sizeof(fpv)); memset(registers, 0, sizeof(registers));
     fpv.version=6; fpv.regs = registers; fpv.buffer = buffer; fpv.auto_mask = 15;
     fpv.config = (struct fpv_capture_config){2, 4, 15, 100, {1, 2, 3, 4}};

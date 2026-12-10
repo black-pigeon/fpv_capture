@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Generate loopable grayscale PAL/NTSC wideband FM in raw little-endian CS16.
+"""Generate loopable grayscale or color PAL/NTSC FM in little-endian CS16.
 
 Adapted from DDM-P1 plutosdr-fw/fpv_signal_test/generate_pal.py.
 The original PAL timing, grayscale card, video LPF and phase-closure method
 are retained; NTSC timing and portable output metadata are added here.
-No color subcarrier, audio or transmitter-specific pre-emphasis is modeled.
+Color is opt-in; audio and transmitter-specific pre-emphasis are not modeled.
 """
 import argparse
 import hashlib
@@ -99,22 +99,47 @@ def main():
     parser.add_argument('--sensitivity', type=float, default=8e6, help='FM Hz per video volt')
     parser.add_argument('--amplitude', type=float, default=.5, help='complex magnitude / 32767')
     parser.add_argument('--polarity', type=int, choices=(-1, 1), default=1)
+    parser.add_argument('--color', action='store_true', help='encode color CVBS including burst')
+    stimulus = parser.add_mutually_exclusive_group()
+    stimulus.add_argument('--image', type=Path, help='JPEG/PNG photo; contain with black padding (requires --color)')
+    stimulus.add_argument('--pattern', choices=('bars', 'gray', 'red', 'green', 'blue', 'rows'),
+                        help='color diagnostic pattern (requires --color)')
     args = parser.parse_args()
     standard = STANDARDS[args.standard]
     frames = args.frames if args.frames is not None else standard['default_frames']
+    if args.color:
+        import color_video
+        sequence = color_video.TIMING[args.standard][-1]
+        frames = args.frames if args.frames is not None else sequence
+        if not 2 <= frames <= 51 or frames % sequence:
+            parser.error(f'color sequence requires a multiple of {sequence} frames, in 2..51')
+    elif args.pattern or args.image:
+        parser.error('--pattern and --image require --color')
     if (not 2 <= frames <= 51 or not math.isfinite(args.amplitude) or
             not 0 < args.amplitude <= .95 or not math.isfinite(args.sensitivity) or
             not 0 < args.sensitivity <= 10e6):
         parser.error('require frames 2..51, finite amplitude (0,.95], sensitivity (0,10e6]')
+    source_image = None
+    if args.image:
+        try:
+            card, source_image = color_video.load_image(args.image, args.standard)
+        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            parser.error(f'cannot load image: {error}')
+    elif args.color:
+        card = color_video.test_card(args.standard, args.pattern or 'bars')
     args.output_dir.mkdir(parents=True, exist_ok=True)
     # Never leave a stale manifest certifying a file while it is being regenerated.
     manifest = args.output_dir / 'signal.json'
     manifest.unlink(missing_ok=True)
     path = args.output_dir / f'{args.standard}_fpv_30m72.cs16'
-    cards = [test_card(i, frames, standard) for i in range(frames)]
+    cards = ([card] * frames if args.color else
+             [test_card(i, frames, standard) for i in range(frames)])
+    def composite(index):
+        return (color_video.video_frame(cards[index], args.standard, index) if args.color else
+                video_frame(cards[index], standard))
     cards[0].save(args.output_dir / 'test_card.png')
-    cycles = sum(float(np.sum(args.polarity * args.sensitivity * (video_frame(c, standard) - .2)))
-                 / FS for c in cards)
+    cycles = sum(float(np.sum(args.polarity * args.sensitivity * (composite(i) - .2)))
+                 / FS for i in range(frames))
     duration = frames * standard['samples'] / FS
     correction = (round(cycles) - cycles) / duration
     phase, peak_hz, max_error = 0.0, 0.0, 0.0
@@ -122,7 +147,7 @@ def main():
     digest = hashlib.sha256()
     with path.open('wb') as output:
         for index, card in enumerate(cards):
-            freq = args.polarity * args.sensitivity * (video_frame(card, standard) - .2) + correction
+            freq = args.polarity * args.sensitivity * (composite(index) - .2) + correction
             peak_hz = max(peak_hz, float(np.max(np.abs(freq))))
             angles = phase + (2 * np.pi / FS) * np.cumsum(freq)
             phase = float(angles[-1] % (2 * np.pi))
@@ -147,10 +172,18 @@ def main():
                 frame_rate_num=standard['frame_rate_num'], frame_rate_den=standard['frame_rate_den'],
                 fm_sensitivity_hz_per_v=args.sensitivity, nominal_peak_deviation_hz=args.sensitivity / 2,
                 polarity=args.polarity, complex_amplitude=args.amplitude,
-                video_lpf_hz=3000000, loop_frequency_correction_hz=correction,
+                video_lpf_hz=6000000 if args.color else 3000000, loop_frequency_correction_hz=correction,
                 final_phase_error_rad=math.remainder(phase, 2 * math.pi),
                 peak_instantaneous_offset_hz=peak_hz, max_quantized_fm_error_hz=max_error,
-                note='Grayscale timing test source; no chroma, audio or pre-emphasis. RF has not been tested.')
+                note='Diagnostic source; no audio or pre-emphasis. RF has not been tested.')
+    meta['video_encoding'] = 'color-cvbs' if args.color else 'grayscale-cvbs'
+    if args.color:
+        meta.update(color_subcarrier_hz=4433618.75 if args.standard == 'pal' else 315000000 / 88,
+                    color_sequence_frames=sequence, pattern='image' if args.image else args.pattern or 'bars',
+                    ntsc_setup_ire=0, burst_peak_to_peak_v=.3)
+        meta['reference_sha256'] = hashlib.sha256((args.output_dir / 'test_card.png').read_bytes()).hexdigest()
+        if source_image:
+            meta['source_image'] = source_image
     manifest.write_text(json.dumps(meta, indent=2) + '\n')
     print(json.dumps(meta, indent=2))
 

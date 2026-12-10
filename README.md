@@ -32,7 +32,7 @@ Prebuilt boot packages will be published in [GitHub Releases](https://github.com
 
 PAL/NTSC detection is automatic. Scanning combines AD9361 RF tuning with four DDC channels; the default search grid is 6 MHz.
 
-Color capture uses UYVY422 internally and displays 24-bit BMP images, while retaining grayscale compatibility. Color quality is still being refined; test with your PAL/NTSC source.
+Scanning shows grayscale snapshots. In lock mode, the browser renders live UYVY422 color video on a Canvas. **Save BMP** remains available.
 
 **SPECTRUM** displays a 2048-point FFT of the raw IQ samples (61.44 MSPS, 30 kHz bin spacing). Scanning stitches the center 54 MHz of each RF window; fixed-frequency reception refreshes the spectrum continuously. Gray traces indicate older data. Cyan lines mark band edges; shaded `//` gaps are not scanned and are compressed to leave more space for scanned bands. The vertical axis is in dBFS.
 
@@ -45,6 +45,8 @@ python3 tools/fpv_receiver/receive.py --url http://192.168.1.10 --output fpv-rec
 # Lock to a frequency and receive continuously; press Ctrl+C to exit.
 python3 tools/fpv_receiver/receive.py --url http://192.168.1.10 --lock-mhz 5800 --gain-db 30
 ```
+
+For raw color, add `?format=uyvy422` to the stream URL. Color parts use `application/x-fpv-uyvy422`: `U0 Y0 V0 Y1` bytes per pixel pair, BT.601 limited range, even rows followed by odd rows. Part metadata includes `pixel_format`, dimensions, standard, frame ID and FPGA sequence. Grayscale frames still arrive as BMP.
 
 `GET /api/spectrum` returns the stitched spectrum, frequency coordinates, receive gain and data age.
 

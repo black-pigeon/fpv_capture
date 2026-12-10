@@ -1,0 +1,39 @@
+Drain late Xilinx DMA IRQs on synchronize and report AXI DMA reset failure.
+
+--- a/drivers/dma/xilinx/xilinx_dma.c
++++ b/drivers/dma/xilinx/xilinx_dma.c
+@@ -2437,7 +2437,7 @@
+  * xilinx_dma_terminate_all - Halt the channel and free descriptors
+  * @dchan: Driver specific DMA Channel pointer
+  *
+- * Return: '0' always.
++ * Return: 0 on success, or an AXI DMA reset error if quiescence failed.
+  */
+ static int xilinx_dma_terminate_all(struct dma_chan *dchan)
+ {
+@@ -2455,7 +2455,14 @@
+ 		}
+ 	}
+ 
+-	xilinx_dma_chan_reset(chan);
++	err = xilinx_dma_chan_reset(chan);
++	if (err && chan->xdev->dma_config->dmatype == XDMA_TYPE_AXIDMA) {
++		/* Keep possibly owned descriptors and prevent further IRQs. */
++		chan->err = true;
++		dma_ctrl_clr(chan, XILINX_DMA_REG_DMACR,
++			     XILINX_DMA_DMAXR_ALL_IRQ_MASK);
++		return err;
++	}
+ 	/* Remove and free all of the descriptors in the lists */
+ 	chan->terminating = true;
+ 	xilinx_dma_free_descriptors(chan);
+@@ -2479,6 +2486,9 @@
+ {
+ 	struct xilinx_dma_chan *chan = to_xilinx_chan(dchan);
+ 
++	/* An in-flight IOC handler may have acknowledged status but not
++	 * yet taken chan->lock. Drain it before draining its tasklet. */
++	synchronize_irq(chan->irq);
+ 	tasklet_kill(&chan->tasklet);
+ }
+ 

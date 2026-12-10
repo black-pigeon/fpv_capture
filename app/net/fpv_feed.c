@@ -7,7 +7,7 @@
 
 static void release_locked(struct fpv_feed_frame *frame)
 {
-    if(frame && --frame->references==0)free(frame);
+    if(frame && --frame->references==0){free(frame->storage);free(frame);}
 }
 int fpv_feed_init(struct fpv_feed *feed)
 {
@@ -48,12 +48,20 @@ uint64_t fpv_feed_cursor(struct fpv_feed *feed)
 {
     pthread_mutex_lock(&feed->mutex);uint64_t seq=feed->sequence;pthread_mutex_unlock(&feed->mutex);return seq;
 }
-int fpv_feed_publish(struct fpv_feed *feed,const struct fpv_feed_meta *meta,const void *bmp,size_t size)
+int fpv_feed_publish_owned(struct fpv_feed *feed,const struct fpv_feed_meta *meta,
+                           enum fpv_feed_format format,void *storage,size_t offset,size_t size,
+                           struct fpv_feed_frame **retained)
 {
-    if(!size || size>FPV_FEED_MAX_BYTES || !bmp || !meta){errno=EINVAL;return -1;}
-    struct fpv_feed_frame *frame=malloc(sizeof(*frame)+size);
+    if(!size || size>FPV_FEED_MAX_BYTES || !storage || !meta ||
+       (format!=FPV_FEED_FORMAT_BMP && format!=FPV_FEED_FORMAT_UYVY422) ||
+       (format==FPV_FEED_FORMAT_UYVY422 && (meta->width!=720 || meta->standard>1 ||
+        meta->height!=(meta->standard?480U:576U) || size!=(size_t)meta->width*meta->height*2))) {
+        errno=EINVAL;return -1;
+    }
+    struct fpv_feed_frame *frame=malloc(sizeof(*frame));
     if(!frame)return -1;
-    frame->meta=*meta;frame->size=size;frame->references=1;memcpy(frame->data,bmp,size);
+    frame->meta=*meta;frame->meta.format=format;frame->size=size;frame->references=1;
+    frame->storage=storage;frame->data=(unsigned char *)storage+offset;
     pthread_mutex_lock(&feed->mutex);
     if(feed->closed || feed->sequence==UINT64_MAX) {
         pthread_mutex_unlock(&feed->mutex);free(frame);errno=ECANCELED;return -1;
@@ -61,7 +69,28 @@ int fpv_feed_publish(struct fpv_feed *feed,const struct fpv_feed_meta *meta,cons
     frame->meta.frame_id=++feed->sequence;
     unsigned slot=(unsigned)((feed->sequence-1)%FPV_FEED_CAPACITY);
     release_locked(feed->ring[slot]);feed->ring[slot]=frame;
+    if(retained){frame->references++;*retained=frame;}
     pthread_cond_broadcast(&feed->changed);pthread_mutex_unlock(&feed->mutex);return 0;
+}
+int fpv_feed_publish_frame(struct fpv_feed *feed,const struct fpv_feed_meta *meta,
+                            enum fpv_feed_format format,const void *data,size_t size,
+                            struct fpv_feed_frame **retained)
+{
+    if(!size || size>FPV_FEED_MAX_BYTES || !data){errno=EINVAL;return -1;}
+    void *copy=malloc(size);if(!copy)return -1;
+    memcpy(copy,data,size);
+    int ret=fpv_feed_publish_owned(feed,meta,format,copy,0,size,retained);
+    if(ret<0)free(copy);
+    return ret;
+}
+int fpv_feed_publish(struct fpv_feed *feed,const struct fpv_feed_meta *meta,const void *bmp,size_t size)
+{
+    return fpv_feed_publish_frame(feed,meta,FPV_FEED_FORMAT_BMP,bmp,size,NULL);
+}
+void fpv_feed_retain(struct fpv_feed *feed,struct fpv_feed_frame *frame)
+{
+    if(!frame)return;
+    pthread_mutex_lock(&feed->mutex);frame->references++;pthread_mutex_unlock(&feed->mutex);
 }
 int fpv_feed_next(struct fpv_feed *feed,uint64_t *cursor,uint64_t target,int timeout_ms,
                   struct fpv_feed_frame **frame,uint64_t *dropped)

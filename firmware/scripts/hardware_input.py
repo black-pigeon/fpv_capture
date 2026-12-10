@@ -31,6 +31,10 @@ CAPTURE = {'register_version': 6, 'packet_version': 2, 'channels': 4, 'dma_count
 CAPTURE_COLOR = {'register_version': 7, 'packet_version': 2, 'channels': 4,
                  'dma_count': 1, 'color_packet_version': 3,
                  'pixel_formats': ['GRAY8', 'UYVY422']}
+CAPTURE_COLOR_WIDE = dict(CAPTURE_COLOR, register_version=8, wideband_fm=True)
+CAPTURE_CONTINUOUS = dict(CAPTURE_COLOR, register_version=9, continuous_capture=True)
+CAPTURE_WIDE_CONTINUOUS = dict(CAPTURE_CONTINUOUS, wideband_fm=True)
+CAPTURE_WIDE_HOLD = dict(CAPTURE_WIDE_CONTINUOUS, wide_standard_hold=True)
 ETHERNET = {'phy_mode': 'rgmii-id', 'phy_address': 1,
             'converter_address': 8, 'forced_phy_id': False}
 BOARD_ETHERNET = {
@@ -78,7 +82,12 @@ def validate_xsa(data, manifest, board='e200'):
         raise ValueError('unsupported spectrum hardware contract')
     if manifest['format'] != f'{board}-fpv-xsa-v1' or manifest['board'] != board:
         raise ValueError('unsupported hardware manifest format or board')
-    if manifest['capture'] not in (CAPTURE, CAPTURE_COLOR) or manifest['ethernet'] != BOARD_ETHERNET[board]:
+    capture_abis = (CAPTURE, CAPTURE_COLOR, CAPTURE_WIDE_CONTINUOUS, CAPTURE_WIDE_HOLD)
+    if board == 'e310':
+        capture_abis += (CAPTURE_COLOR_WIDE,)
+    else:
+        capture_abis += (CAPTURE_CONTINUOUS,)
+    if manifest['capture'] not in capture_abis or manifest['ethernet'] != BOARD_ETHERNET[board]:
         raise ValueError('hardware capture ABI or Ethernet configuration differs')
     for key, filename_key, filename in (
             ('xsa', 'file', f'{board}_fpv.xsa'), ('bitstream', 'member', bit_member)):

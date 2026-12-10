@@ -120,9 +120,18 @@ static int spectrum_remove(struct platform_device *pdev)
 {
     struct spectrum *s=platform_get_drvdata(pdev);
     misc_deregister(&s->misc);mutex_lock(&s->lock);s->gone=true;
-    dmaengine_terminate_sync(s->chan);writel(2,s->regs+8);
+    if (dmaengine_terminate_sync(s->chan)) {
+        /* The provider masks new IRQs on reset failure. Drain callbacks
+         * before releasing their state and retain any DMA-owned memory. */
+        dmaengine_synchronize(s->chan);
+        dev_err(&pdev->dev, "DMA reset failed; retaining owned spectrum buffer\n");
+        goto unlock;
+    }
+    writel(2,s->regs+8);
     dma_free_coherent(s->dma_dev,FPV_SPECTRUM_BYTES,s->buffer,s->address);
-    dma_release_channel(s->chan);mutex_unlock(&s->lock);
+    dma_release_channel(s->chan);
+unlock:
+    mutex_unlock(&s->lock);
     kref_put(&s->refs,spectrum_free);return 0;
 }
 static const struct of_device_id spectrum_ids[]={{.compatible="microphase,fpv-spectrum-1.0"},{}};
